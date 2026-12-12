@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
-import { AirplanePilot } from '../control/airplanePilot';
+import { AttitudeAssist } from '../control/airplaneAssist';
+import { AirplanePilot, STICK_SCALE } from '../control/airplanePilot';
 import {
   NO_CONTROLS,
   createAirplaneState,
@@ -35,12 +36,17 @@ export class AirplaneSimulation implements Simulation {
   readonly help = [
     '[W/S] throttle   [X] throttle 0   [A/D] rudder',
     '[Up/Down] nose down/up   [Left/Right] roll',
-    '[F] start flying   [R] start on the runway',
+    '[M] assisted/manual   [F] start flying   [R] runway',
   ];
 
   private readonly plane = createTrainerPlane();
   private readonly airplaneModel = createAirplaneModel(this.plane);
   private readonly pilot = new AirplanePilot();
+  private readonly assist = new AttitudeAssist();
+  private protecting = false;
+  // true: the sticks ask for angles and the assist moves the surfaces (easy).
+  // false: the sticks move the surfaces directly (manual).
+  assisted = true;
   private airplane: AirplaneState = this.onRunway();
   private status: FlightStatus = 'landed';
   private controls: FlightControls = { ...NO_CONTROLS };
@@ -71,6 +77,7 @@ export class AirplaneSimulation implements Simulation {
     this.airplane = this.onRunway();
     this.status = 'landed';
     this.pilot.reset(0);
+    this.assist.reset();
     this.controls = { ...NO_CONTROLS };
   }
 
@@ -85,15 +92,35 @@ export class AirplaneSimulation implements Simulation {
     };
     this.status = 'flying';
     this.pilot.reset(trim.throttle);
+    this.assist.reset();
     this.controls = { ...NO_CONTROLS, throttle: trim.throttle };
   }
 
   handleKey(code: string) {
     if (code === 'KeyF') this.startFlying();
+    if (code === 'KeyM') {
+      this.assisted = !this.assisted;
+      this.assist.reset();
+    }
   }
 
   step(pressed: ReadonlySet<string>, dt: number) {
-    this.controls = this.pilot.update(pressed, dt);
+    const sticks = this.pilot.update(pressed, dt);
+    if (this.assisted) {
+      // The keys only ask for angles; the assist moves the ailerons and elevator
+      const help = this.assist.update(
+        this.airplane,
+        sticks.aileron / STICK_SCALE.aileron,
+        sticks.elevator / STICK_SCALE.elevator,
+        dt,
+        this.status !== 'flying',
+      );
+      this.protecting = help.protecting;
+      this.controls = { ...sticks, aileron: help.aileron, elevator: help.elevator };
+    } else {
+      this.protecting = false;
+      this.controls = sticks;
+    }
     const next = stepAirplane(this.plane, this.airplane, dt, this.controls);
     const ground = applyPlaneGround(next, this.status, dt);
     this.airplane = ground.state;
@@ -119,8 +146,9 @@ export class AirplaneSimulation implements Simulation {
     const stallAngle = this.plane.panels[0]?.airfoil.stallAngle ?? Infinity;
     const stalling = this.status === 'flying' && wingAlpha > stallAngle * 0.75;
     return [
+      `Mode:     ${this.assisted ? 'assisted (angle)' : 'manual'}`,
       `Throttle: ${Math.round(this.controls.throttle * 100)}%`,
-      `AoA:      ${radToDeg(alpha).toFixed(1)}°${stalling ? '  STALL!' : ''}`,
+      `AoA:      ${radToDeg(alpha).toFixed(1)}°${stalling ? '  STALL!' : ''}${this.protecting ? '  (stall protection)' : ''}`,
       `Status:   ${STATUS_TEXT[this.status]}`,
     ];
   }
