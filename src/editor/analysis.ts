@@ -5,7 +5,8 @@ import type { AirplaneDrone, Drone, QuadDrone } from '../drones/schema';
 import { airplaneParamsFromDrone, quadParamsFromDrone } from '../parts/build';
 import { massProperties } from '../parts/massProperties';
 import { createTrainerAirfoil, liftCoefficient } from '../physics/aerodynamics';
-import { trimGlide, trimLevelFlight } from '../physics/airplane';
+import { aerodynamics, trimGlide, trimLevelFlight } from '../physics/airplane';
+import type { AirplaneParams, ControlChannel } from '../physics/airplane';
 import { staticMargin } from '../physics/airplaneStability';
 import { AIR_DENSITY, GRAVITY } from '../physics/constants';
 import { createRacingMotor } from '../physics/motors';
@@ -62,6 +63,28 @@ function maxLiftCoefficient(aspectRatio: number): number {
   return best;
 }
 
+// What each control must do. The torque is around the body axis (x = roll, y = yaw,
+// z = pitch); `sign` is the direction a correct control turns the airplane.
+const CONTROL_CHECKS: { channel: ControlChannel; axis: 'x' | 'y' | 'z'; sign: 1 | -1; code: string; text: string }[] = [
+  { channel: 'elevator', axis: 'z', sign: 1, code: 'reversed-elevator', text: 'The elevator works backwards: pulling back pushes the nose DOWN. (A tail behind the wing must push down; a canard must push up.)' },
+  { channel: 'aileron', axis: 'x', sign: 1, code: 'reversed-ailerons', text: 'The ailerons work backwards: stick right rolls the airplane to the left.' },
+  { channel: 'rudder', axis: 'y', sign: -1, code: 'reversed-rudder', text: 'The rudder works backwards: the right pedal turns the nose to the left.' },
+];
+
+// Moves each control and checks that the airplane turns the right way.
+function checkControls(plane: AirplaneParams, findings: Finding[]): void {
+  const flow = new Vector3(12, 0, 0); // any normal flight speed works: only the sign matters
+  const still = new Vector3();
+  const rest = aerodynamics(plane, flow, still).torque;
+  for (const check of CONTROL_CHECKS) {
+    if (!plane.panels.some((panel) => panel.control?.channel === check.channel)) continue;
+    const moved = aerodynamics(plane, flow, still, { throttle: 0, elevator: 0, aileron: 0, rudder: 0, [check.channel]: 1 }).torque;
+    if ((moved[check.axis] - rest[check.axis]) * check.sign <= 0) {
+      findings.push({ severity: 'error', code: check.code, text: check.text });
+    }
+  }
+}
+
 function analyzeAirplane(drone: AirplaneDrone, mass: number, findings: Finding[]): AirplaneNumbers {
   const plane = airplaneParamsFromDrone(drone);
   const horizontal = drone.surfaces.filter((surface) => surface.orientation === 'horizontal');
@@ -86,6 +109,7 @@ function analyzeAirplane(drone: AirplaneDrone, mass: number, findings: Finding[]
   const wingAspectRatio = (wing[0] as (typeof wing)[number]).aspectRatio;
   numbers.stallSpeed = Math.sqrt((2 * weight) / (AIR_DENSITY * wingArea * maxLiftCoefficient(wingAspectRatio)));
 
+  checkControls(plane, findings);
   numbers.staticMargin = staticMargin(plane, mainChord(drone));
   const margin = numbers.staticMargin;
   if (!Number.isFinite(margin)) {

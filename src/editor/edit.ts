@@ -195,6 +195,69 @@ export function resizeSurface(drone: AirplaneDrone, tag: string, size: SurfaceSi
   return checked(result);
 }
 
+// ---- tail types
+
+export type TailType = 'conventional' | 't-tail' | 'canard';
+
+const TAIL_BEHIND_WING = 0.58; // m, conventional and T tail: this far behind the wing
+const CANARD_AHEAD_OF_WING = 0.32; // m, canard: this far in front of the wing
+const REAR_TAIL_INCIDENCE = -4; // deg
+const CANARD_INCIDENCE = 7; // deg: a canard works at a higher angle than the wing
+const CANARD_BATTERY_SHIFT = 0.1; // m, the battery goes forward to balance the plane
+
+// Which tail does the airplane have? Looks at where the tail is compared to the
+// wing and the fin. 'custom' if the drone has no "wing" or "tail" part.
+export function detectTailType(drone: AirplaneDrone): TailType | 'custom' {
+  const wing = drone.parts.find((part) => part.tag === 'wing');
+  const tail = drone.parts.find((part) => part.tag === 'tail');
+  if (!wing || !tail) return 'custom';
+  if (tail.position.x > wing.position.x) return 'canard';
+  return tail.position.y - wing.position.y > 0.05 ? 't-tail' : 'conventional';
+}
+
+// Changes the kind of tail:
+//   conventional: the small horizontal surface behind the wing (the standard).
+//   t-tail: the same, on top of the fin. In this model the height changes almost
+//     nothing (there is no wake of the wing), it is only the shape.
+//   canard: the small surface goes IN FRONT of the wing, with a higher angle. The
+//     elevator effect changes sign (the canard must push UP to raise the nose) and
+//     the battery moves 10 cm forward, because the tail was weight at the back.
+// Changing from canard to another type moves the battery back.
+export function setTailType(drone: AirplaneDrone, type: TailType): AirplaneDrone {
+  const from = detectTailType(drone);
+  if (from === 'custom') throw new EditError('The airplane needs a "wing" part and a "tail" part to change the tail type');
+  const result = cloneDrone(drone);
+  const wing = result.parts[partIndexByTag(result, 'wing')] as Part;
+  const tail = result.parts[partIndexByTag(result, 'tail')] as Part;
+
+  let targetY = wing.position.y;
+  if (type === 't-tail') {
+    const fin = result.surfaces.find((surface) => surface.attachedTo === 'fin');
+    if (!fin) throw new EditError('A T-tail needs a vertical fin to sit on');
+    targetY = fin.position.y + fin.span / 2; // the top of the fin
+  }
+  const targetX = wing.position.x + (type === 'canard' ? CANARD_AHEAD_OF_WING : -TAIL_BEHIND_WING);
+  const delta = new Vector3(targetX - tail.position.x, targetY - tail.position.y, 0);
+
+  tail.position.add(delta);
+  for (const surface of result.surfaces) {
+    if (surface.attachedTo !== 'tail') continue;
+    surface.position.add(delta);
+    surface.incidenceDeg = type === 'canard' ? CANARD_INCIDENCE : REAR_TAIL_INCIDENCE;
+    if (surface.control?.channel === 'elevator') {
+      // stick back must always raise the nose: a tail behind pushes DOWN, a canard pushes UP
+      surface.control.effectDeg = (type === 'canard' ? 1 : -1) * Math.abs(surface.control.effectDeg);
+    }
+  }
+
+  const wasCanard = from === 'canard';
+  const battery = result.parts.find((part) => part.tag === 'battery');
+  if (battery && wasCanard !== (type === 'canard')) {
+    battery.position.x += type === 'canard' ? CANARD_BATTERY_SHIFT : -CANARD_BATTERY_SHIFT;
+  }
+  return checked(result);
+}
+
 export function setStaticThrust(drone: AirplaneDrone, newtons: number): AirplaneDrone {
   requirePositive(newtons, 'The thrust');
   const result = cloneDrone(drone);

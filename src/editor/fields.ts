@@ -63,3 +63,10 @@ export function quadArmLength(drone: QuadDrone): number {
   const cz = found.reduce((sum, part) => sum + part.position.z, 0) / found.length;
   return found.reduce((sum, part) => sum + Math.hypot(part.position.x - cx, part.position.z - cz), 0) / found.length;
 }
+
+export const TAIL_TYPE_NOTES: Record<string, string> = {
+  conventional: 'Tail behind the wing (the standard).',
+  't-tail': 'Tail on top of the fin. In this model the height changes almost nothing: it is the shape.',
+  canard: 'Small wing IN FRONT of the main wing. The battery goes 10 cm forward to keep the balance; pulling back makes the canard push UP.',
+  custom: 'This airplane has no "wing" and "tail" parts, so the tail type cannot be changed.',
+};

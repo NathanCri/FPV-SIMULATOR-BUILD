@@ -3,10 +3,11 @@ import { DroneFileError, droneToJson, parseDroneText } from '../drones/schema';
 import type { Drone } from '../drones/schema';
 import { loadStandardDrone } from '../drones/library';
 import { analysisLines } from './analysis';
-import { addPart, removePart, renamePart, resizeSurface, setIncidence, setPartMass, setPartPosition, setQuadArmLength, setStaticThrust } from './edit';
+import { addPart, detectTailType, removePart, renamePart, resizeSurface, setIncidence, setPartMass, setPartPosition, setQuadArmLength, setStaticThrust, setTailType } from './edit';
+import type { TailType } from './edit';
 import { EditorState } from './editorState';
 import {
-  cmToMeters, formatNumber, massFromDisplay, massToDisplay, metersToCm, otherUnit, quadArmLength, surfaceGroups,
+  TAIL_TYPE_NOTES, cmToMeters, formatNumber, massFromDisplay, massToDisplay, metersToCm, otherUnit, quadArmLength, surfaceGroups,
 } from './fields';
 import type { MassUnit } from './fields';
 
@@ -236,6 +237,28 @@ export class EditorPanel {
   private buildAirplaneFields(): void {
     const drone = this.state.drone;
     if (drone.type !== 'airplane') return;
+
+    // The kind of tail: conventional, T-tail or canard
+    const tailRow = element('div');
+    tailRow.className = 'field';
+    tailRow.append(element('span', 'tail type'));
+    const tailSelect = element('select');
+    for (const type of ['conventional', 't-tail', 'canard', 'custom']) tailSelect.append(new Option(type, type));
+    tailSelect.options[3]!.disabled = true; // 'custom' is only shown, it cannot be chosen
+    tailSelect.addEventListener('change', () =>
+      this.edit(() => this.state.applyAirplane((d) => setTailType(d, tailSelect.value as TailType))),
+    );
+    tailRow.append(tailSelect);
+    this.element.append(tailRow);
+    const tailNote = element('div', '', `color:${COLORS.dim};margin:0 0 4px;`);
+    this.element.append(tailNote);
+    this.refreshers.push(() => {
+      const current = this.state.drone;
+      const type = current.type === 'airplane' ? detectTailType(current) : 'custom';
+      tailSelect.value = type;
+      tailNote.textContent = TAIL_TYPE_NOTES[type] ?? '';
+    });
+
     for (const group of surfaceGroups(drone)) {
       this.element.append(element('div', group.label, `margin:8px 0 3px;color:${COLORS.dim};`));
       const read = () => {

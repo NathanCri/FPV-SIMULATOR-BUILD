@@ -207,3 +207,7 @@ The base createRacingQuad() has no drag (so the physics tests stay exact). The s
 - Lengths are shown in cm and masses in kg or lb (both are always visible); the drone itself always keeps SI units.
 - "Fly this design" builds a new simulation with `createSimulation(drone)` (src/simulations/factory.ts) and replaces the vehicle of the same type. The simulation keeps its `drone`, so the editor starts from what is flying.
 - While the editor is open the simulation is paused and the vehicle keys are ignored.
+
+- Tail types (`setTailType`, `detectTailType` in src/editor/edit.ts): conventional, t-tail and canard. The wing and tail parts are found by their tags `wing` and `tail`. A canard goes 32 cm in front of the wing with incidence +7°; its elevator effect changes sign (stick back must always raise the nose) and the battery moves 10 cm forward. Going back moves it back. A T-tail only changes the height: there is no wing wake in the model.
+- The analysis moves each control and checks the direction: elevator (nose up is positive about +z), ailerons (+x), rudder (negative about +y). A control that turns the airplane the wrong way is an `error` finding (`reversed-elevator`, `reversed-ailerons`, `reversed-rudder`).
+- Tests: tests/tailTypes.test.ts.
