@@ -29,3 +29,18 @@
 - q rotates vectors from the BODY frame to the WORLD frame.
 - Composition: q = qB * qA means "apply qA first, then qB".
 - ORDER MATTERS: 90° around x and then 90° around y is NOT the same as 90° around y and then x. See tests/rotation.test.ts ("the order of rotations matters").
+
+
+## Rotational dynamics (rigid body)
+- Translation uses mass: F = m·a. Rotation uses the moment of inertia I, which says how much the body resists turning around each axis: τ = I·α (torque = inertia × angular acceleration).
+- A heavy part far from the center increases I, so the drone turns slower around that axis.
+- For now we assume the body axes are the principal axes of inertia: one inertia per axis, I = (Ixx, Iyy, Izz) in kg·m². This is exact for a box and a good approximation for a symmetric drone. The full inertia tensor computed from the parts comes in Phase 7.
+- Angular velocity ω and torque τ are expressed in the BODY frame, in rad/s and N·m.
+- Euler's rotation equations, I·dω/dt = τ − ω × (I·ω), one per axis:
+  - Ixx·dωx/dt = τx − (Izz − Iyy)·ωy·ωz
+  - Iyy·dωy/dt = τy − (Ixx − Izz)·ωz·ωx
+  - Izz·dωz/dt = τz − (Iyy − Ixx)·ωx·ωy
+- The term ω × (I·ω) is the gyroscopic effect: when the three inertias differ, spinning around two axes at once creates an acceleration with no torque applied. It is what makes a body flip when it spins around its intermediate axis (test 4).
+- A body with equal inertia on all axes (a sphere) has no gyroscopic effect.
+- Solid box of mass m and sides sx (x), sy (y), sz (z): Ixx = m·(sy² + sz²)/12, Iyy = m·(sx² + sz²)/12, Izz = m·(sx² + sy²)/12.
+- Code: src/physics/rigidBody.ts. Tests: tests/rigidBody.test.ts.
