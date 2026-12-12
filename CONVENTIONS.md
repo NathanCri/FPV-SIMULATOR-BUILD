@@ -15,3 +15,17 @@
 ## Code
 - File names, folders, functions and variables.
 - Every physics formula must have a test in tests/.
+
+## Orientation
+- The drone orientation is a unit quaternion q.
+- q rotates vectors from the BODY frame to the WORLD frame.
+- Composition: q = qB * qA means "apply qA first, then qB" (order matters).
+
+
+## Orientation (quaternions)
+- A quaternion q = (x, y, z, w) stores one rotation as an axis and an angle.
+- Why quaternions: they do not suffer from gimbal lock (unlike Euler angles), and two rotations are combined with a single multiplication.
+- The drone orientation is a unit quaternion q (normalize it after every integration step).
+- q rotates vectors from the BODY frame to the WORLD frame.
+- Composition: q = qB * qA means "apply qA first, then qB".
+- ORDER MATTERS: 90° around x and then 90° around y is NOT the same as 90° around y and then x. See tests/rotation.test.ts ("the order of rotations matters").
