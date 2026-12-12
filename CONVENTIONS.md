@@ -62,3 +62,14 @@
 - Right motors faster → roll to the left (τx < 0). Front motors faster → nose up (τz > 0). M1+M3 faster → yaw around +y (τy > 0).
 - Hover: 4·kT·ω² = m·g, so ω_hover = sqrt(m·g / (4·kT)).
 - Code: src/physics/quadcopter.ts. Tests: tests/quadcopter.test.ts.
+
+
+## Motors and mixer
+- A motor cannot change speed instantly: d(speed)/dt = (target − speed)/τ, with τ = 0.03 s for the racing motor. We use the exact solution for a constant target, so the result does not depend on dt.
+- The target speed is limited to [0, maxSpeed] (3000 rad/s ≈ 28,600 rpm). A motor can never push downward.
+- The mixer is the inverse of thrustAndTorque(): command (total thrust in N, torque vector in N·m) → motor speeds.
+  - Torque vector in the BODY frame: x = roll, y = yaw, z = pitch.
+  - T1 = (F + τx/a + τz/a + τy/c)/4, T2 = (F − τx/a + τz/a − τy/c)/4, T3 = (F − τx/a − τz/a + τy/c)/4, T4 = (F + τx/a − τz/a − τy/c)/4, where a = armLength/√2 and c = kQ/kT.
+  - Motor speed = sqrt(max(T, 0) / kT).
+- Order inside one vehicle step: the motors move toward their targets first, then the body moves with the new motor speeds.
+- Code: src/physics/motors.ts, src/physics/vehicle.ts, src/control/mixer.ts. Tests: tests/motors.test.ts, tests/vehicle.test.ts, tests/mixer.test.ts.
