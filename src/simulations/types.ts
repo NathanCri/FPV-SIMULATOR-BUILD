@@ -1,0 +1,25 @@
+import type { Group } from 'three';
+import type { CameraConfig } from '../render/cameras';
+import type { QuadState } from '../physics/quadcopter';
+
+// What the main loop needs to know about a vehicle (quad or airplane).
+// The physics, the keyboard and the 3D model of each vehicle are inside it.
+export interface Simulation {
+  readonly title: string;
+  readonly model: Group; // 3D model, already in the scene axes
+  readonly cameras: CameraConfig;
+  readonly mass: number; // kg
+  readonly groundOffset: number; // m, height of the center of mass when on the ground
+  readonly hasRunway: boolean;
+  readonly controlKeys: readonly string[]; // keys the browser must not use (scroll, etc.)
+  readonly help: readonly string[]; // lines shown at the bottom of the text panel
+  readonly state: QuadState; // position, velocity, orientation, omega (the same for both)
+  readonly motorSpeeds: readonly number[]; // for the telemetry (any unit)
+  readonly maxMotorSpeed: number; // value of motorSpeeds that means 100%
+
+  reset(): void;
+  handleKey(code: string): void; // keys that only this vehicle uses
+  step(pressed: ReadonlySet<string>, dt: number): void; // one physics step
+  updateModel(dt: number): void; // moves the 3D model to match the physics
+  infoLines(): string[]; // extra lines for the text panel
+}

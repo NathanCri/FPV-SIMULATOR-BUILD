@@ -1,0 +1,127 @@
+import { Quaternion, Vector3 } from 'three';
+import { AirplanePilot } from '../control/airplanePilot';
+import {
+  NO_CONTROLS,
+  createAirplaneState,
+  createTrainerPlane,
+  stepAirplane,
+  trimLevelFlight,
+} from '../physics/airplane';
+import type { AirplaneState, FlightControls } from '../physics/airplane';
+import { PLANE_GROUND_CLEARANCE, applyPlaneGround } from '../physics/airplaneGround';
+import type { FlightStatus } from '../physics/airplaneGround';
+import { bodyToWorld } from '../physics/rotation';
+import { PLANE_CAMERAS } from '../render/cameras';
+import { createAirplaneModel, updateAirplaneModel } from '../render/airplaneModel';
+import { radToDeg } from '../units';
+import type { Simulation } from './types';
+
+const START_ALTITUDE = 25; // m, for the "start in the air" key
+const STATUS_TEXT: Record<FlightStatus, string> = {
+  flying: 'flying',
+  landed: 'on the ground',
+  crashed: 'CRASHED - press [R] or [F]',
+};
+
+export class AirplaneSimulation implements Simulation {
+  readonly title = 'airplane (trainer)';
+  readonly cameras = PLANE_CAMERAS;
+  readonly groundOffset = PLANE_GROUND_CLEARANCE;
+  readonly hasRunway = true;
+  readonly controlKeys = [
+    'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyX',
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  ];
+  readonly help = [
+    '[W/S] throttle   [X] throttle 0   [A/D] rudder',
+    '[Up/Down] nose down/up   [Left/Right] roll',
+    '[F] start flying   [R] start on the runway',
+  ];
+
+  private readonly plane = createTrainerPlane();
+  private readonly airplaneModel = createAirplaneModel(this.plane);
+  private readonly pilot = new AirplanePilot();
+  private airplane: AirplaneState = this.onRunway();
+  private status: FlightStatus = 'landed';
+  private controls: FlightControls = { ...NO_CONTROLS };
+
+  get model() {
+    return this.airplaneModel.group;
+  }
+  get mass() {
+    return this.plane.mass;
+  }
+  get state() {
+    return this.airplane;
+  }
+  get motorSpeeds() {
+    return [this.controls.throttle];
+  }
+  get maxMotorSpeed() {
+    return 1;
+  }
+
+  private onRunway(): AirplaneState {
+    const state = createAirplaneState();
+    state.position.set(0, PLANE_GROUND_CLEARANCE, 0);
+    return state;
+  }
+
+  reset() {
+    this.airplane = this.onRunway();
+    this.status = 'landed';
+    this.pilot.reset(0);
+    this.controls = { ...NO_CONTROLS };
+  }
+
+  // Starts already flying level, 25 m high, with the throttle that holds the speed.
+  private startFlying() {
+    const trim = trimLevelFlight(this.plane);
+    if (!trim) return;
+    this.airplane = {
+      ...trim.state,
+      position: new Vector3(0, START_ALTITUDE, 0),
+      orientation: new Quaternion().copy(trim.state.orientation),
+    };
+    this.status = 'flying';
+    this.pilot.reset(trim.throttle);
+    this.controls = { ...NO_CONTROLS, throttle: trim.throttle };
+  }
+
+  handleKey(code: string) {
+    if (code === 'KeyF') this.startFlying();
+  }
+
+  step(pressed: ReadonlySet<string>, dt: number) {
+    this.controls = this.pilot.update(pressed, dt);
+    const next = stepAirplane(this.plane, this.airplane, dt, this.controls);
+    const ground = applyPlaneGround(next, this.status, dt);
+    this.airplane = ground.state;
+    this.status = ground.status;
+  }
+
+  updateModel(dt: number) {
+    this.airplaneModel.group.position.copy(this.airplane.position);
+    this.airplaneModel.group.quaternion.copy(this.airplane.orientation);
+    updateAirplaneModel(this.airplaneModel, this.controls, dt);
+  }
+
+  // Angle of attack of the wing: the air comes from below the nose.
+  private angleOfAttack(): number {
+    const velocityBody = bodyToWorld(this.airplane.orientation.clone().invert(), this.airplane.velocity);
+    if (velocityBody.length() < 1) return 0;
+    return Math.atan2(-velocityBody.y, velocityBody.x);
+  }
+
+  infoLines(): string[] {
+    const alpha = this.angleOfAttack();
+    const wingAlpha = alpha + (this.plane.panels[0]?.incidence ?? 0);
+    const stallAngle = this.plane.panels[0]?.airfoil.stallAngle ?? Infinity;
+    const stalling = this.status === 'flying' && wingAlpha > stallAngle * 0.75;
+    return [
+      `Throttle: ${Math.round(this.controls.throttle * 100)}%`,
+      `AoA:      ${radToDeg(alpha).toFixed(1)}°${stalling ? '  STALL!' : ''}`,
+      `Status:   ${STATUS_TEXT[this.status]}`,
+    ];
+  }
+}

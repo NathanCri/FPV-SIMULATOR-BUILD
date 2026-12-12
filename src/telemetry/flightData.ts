@@ -25,13 +25,14 @@ export function flightData(
   state: QuadState,
   motorSpeeds: readonly number[],
   maxMotorSpeed: number,
+  groundOffset = GROUND_CLEARANCE, // m, height of the center of mass when on the ground
 ): FlightData {
   const nose = bodyToWorld(state.orientation, BODY_X);
   const right = bodyToWorld(state.orientation, BODY_Z);
   const motorAverage =
     motorSpeeds.reduce((sum, value) => sum + value, 0) / Math.max(1, motorSpeeds.length);
   return {
-    altitude: state.position.y - GROUND_CLEARANCE,
+    altitude: state.position.y - groundOffset,
     speed: state.velocity.length(),
     groundSpeed: Math.hypot(state.velocity.x, state.velocity.z),
     climbRate: state.velocity.y,
