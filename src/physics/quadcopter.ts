@@ -1,0 +1,124 @@
+import { Quaternion, Vector3 } from 'three';
+import { GRAVITY } from './constants';
+import { boxInertia, stepRotation } from './rigidBody';
+import { bodyToWorld } from './rotation';
+
+export interface QuadParams {
+  mass: number; // kg
+  inertia: Vector3; // kg·m², principal moments (x, y, z) in the BODY frame
+  armLength: number; // m, distance from the center to each motor
+  thrustCoeff: number; // kT: thrust = kT * w² (N per (rad/s)²)
+  torqueCoeff: number; // kQ: reaction torque = kQ * w² (N·m per (rad/s)²)
+}
+
+// X configuration, seen from above (+x forward, +z right):
+//
+//     M1 front-left     M2 front-right
+//     M4 back-left      M3 back-right
+//
+// (x, z) are the signs of the motor position on each axis.
+// reactionSign: sign of the reaction torque the motor applies on the body
+// around +y. Neighbors spin in opposite directions; diagonals spin the same way.
+const MOTORS = [
+  { x: +1, z: -1, reactionSign: +1 }, // M1 front-left
+  { x: +1, z: +1, reactionSign: -1 }, // M2 front-right
+  { x: -1, z: +1, reactionSign: +1 }, // M3 back-right
+  { x: -1, z: -1, reactionSign: -1 }, // M4 back-left
+] as const;
+
+export const MOTOR_COUNT = MOTORS.length;
+
+// A 5 inch racing quad, about 0.6 kg with battery.
+export function createRacingQuad(): QuadParams {
+  return {
+    mass: 0.6,
+    inertia: boxInertia(0.6, 0.25, 0.06, 0.25),
+    armLength: 0.125,
+    thrustCoeff: 1.5e-6,
+    torqueCoeff: 2.4e-8,
+  };
+}
+
+// Motor speed (rad/s) at which the total thrust equals the weight.
+export function hoverSpeed(params: QuadParams): number {
+  return Math.sqrt(
+    (params.mass * GRAVITY) / (MOTOR_COUNT * params.thrustCoeff),
+  );
+}
+
+export interface ThrustAndTorque {
+  force: Vector3; // N, BODY frame (thrust always points along +y)
+  torque: Vector3; // N·m, BODY frame
+}
+
+// motorSpeeds: angular speed of each motor in rad/s, in the order M1..M4.
+export function thrustAndTorque(
+  params: QuadParams,
+  motorSpeeds: readonly number[],
+): ThrustAndTorque {
+  const offset = params.armLength * Math.SQRT1_2; // motor position on x and z
+  let totalThrust = 0;
+  const torque = new Vector3();
+
+  MOTORS.forEach((motor, i) => {
+    const speed = motorSpeeds[i] ?? 0;
+    const thrust = params.thrustCoeff * speed * speed;
+    totalThrust += thrust;
+    // Torque of the thrust: r x F, with r = (x, 0, z) and F = (0, thrust, 0)
+    torque.x += -motor.z * offset * thrust;
+    torque.z += motor.x * offset * thrust;
+    // Reaction torque of the propeller drag, around the vertical axis
+    torque.y += motor.reactionSign * params.torqueCoeff * speed * speed;
+  });
+
+  return { force: new Vector3(0, totalThrust, 0), torque };
+}
+
+export interface QuadState {
+  position: Vector3; // m, WORLD frame
+  velocity: Vector3; // m/s, WORLD frame
+  orientation: Quaternion; // body -> world
+  omega: Vector3; // rad/s, BODY frame
+}
+
+export function createQuadState(): QuadState {
+  return {
+    position: new Vector3(),
+    velocity: new Vector3(),
+    orientation: new Quaternion(),
+    omega: new Vector3(),
+  };
+}
+
+// One physics step of the whole quadcopter (6DOF).
+export function stepQuad(
+  params: QuadParams,
+  state: QuadState,
+  motorSpeeds: readonly number[],
+  dt: number,
+): QuadState {
+  const { force, torque } = thrustAndTorque(params, motorSpeeds);
+
+  // Translation: thrust is converted from the body frame to the world frame
+  const acceleration = bodyToWorld(state.orientation, force).divideScalar(
+    params.mass,
+  );
+  acceleration.y -= GRAVITY;
+  const velocity = state.velocity.clone().addScaledVector(acceleration, dt);
+  const position = state.position.clone().addScaledVector(velocity, dt);
+
+  // Rotation
+  const rotation = stepRotation(
+    params.inertia,
+    { orientation: state.orientation, omega: state.omega },
+    torque,
+    dt,
+  );
+
+  return {
+    position,
+    velocity,
+    orientation: rotation.orientation,
+    omega: rotation.omega,
+  };
+}

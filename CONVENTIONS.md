@@ -52,3 +52,13 @@
 - Always normalize q after each step.
 - Order inside one step: update ω from the torque with RK4, then advance q using the average of the old and new ω (second-order accurate).
 - Check for the physics: with no torque, the rotational energy and the angular momentum (in the WORLD frame) must stay constant. See tests/rotationDynamics.test.ts.
+
+
+## Quadcopter (X configuration)
+- Motors seen from above (+x forward, +z right): M1 front-left, M2 front-right, M3 back-right, M4 back-left.
+- Each motor: thrust = kT·ω² along +y of the BODY frame; reaction torque = kQ·ω² around the vertical axis.
+- Neighbors spin in opposite directions, diagonals spin the same way (M1, M3: reaction +y; M2, M4: reaction −y), so equal speeds give zero yaw torque.
+- Thrust torque: τ = r × F with r = (x, 0, z) and F = (0, T, 0), so τx = −z·T and τz = x·T.
+- Right motors faster → roll to the left (τx < 0). Front motors faster → nose up (τz > 0). M1+M3 faster → yaw around +y (τy > 0).
+- Hover: 4·kT·ω² = m·g, so ω_hover = sqrt(m·g / (4·kT)).
+- Code: src/physics/quadcopter.ts. Tests: tests/quadcopter.test.ts.
