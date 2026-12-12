@@ -1,9 +1,10 @@
 import { FlightController } from '../control/flightController';
 import { GROUND_CLEARANCE, applyGround } from '../physics/ground';
 import { createRacingMotor } from '../physics/motors';
-import { createRacingQuad, withAirDrag } from '../physics/quadcopter';
 import { createVehicle, stepVehicle } from '../physics/vehicle';
-import { createRacingQuadFromParts } from '../parts/build';
+import { loadRacingQuad } from '../drones/library';
+import { droneReport } from '../drones/report';
+import { quadParamsFromDrone } from '../parts/build';
 import type { Vehicle } from '../physics/vehicle';
 import { QUAD_CAMERAS } from '../render/cameras';
 import { createQuadModel, spinPropellers } from '../render/quadModel';
@@ -23,8 +24,11 @@ export class QuadSimulation implements Simulation {
     '[Arrows] fly forward/back, bank left/right',
   ];
 
-  // Mass, inertia and motor positions come from the list of parts
-  private readonly params = withAirDrag(createRacingQuadFromParts(createRacingQuad()));
+  // The drone is the file src/drones/racing-quad.json: mass, inertia and motor
+  // positions come from its parts
+  private readonly drone = loadRacingQuad();
+  readonly partLines = droneReport(this.drone);
+  private readonly params = quadParamsFromDrone(this.drone);
   private readonly motor = createRacingMotor();
   private readonly flight = new FlightController(this.params);
   private readonly quadModel = createQuadModel(this.params);

@@ -13,6 +13,7 @@ export interface Simulation {
   readonly hasRunway: boolean;
   readonly controlKeys: readonly string[]; // keys the browser must not use (scroll, etc.)
   readonly help: readonly string[]; // lines shown at the bottom of the text panel
+  readonly partLines: readonly string[]; // the table of parts (kg and lb), shown with [P]
   readonly state: QuadState; // position, velocity, orientation, omega (the same for both)
   readonly motorSpeeds: readonly number[]; // for the telemetry (any unit)
   readonly maxMotorSpeed: number; // value of motorSpeeds that means 100%

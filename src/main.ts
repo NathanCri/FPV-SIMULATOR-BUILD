@@ -147,6 +147,8 @@ window.addEventListener('keydown', (event) => {
     hud.toggle();
   } else if (event.code === 'KeyE') {
     downloadCsv();
+  } else if (event.code === 'KeyP') {
+    partsPanel.style.display = partsPanel.style.display === 'none' ? 'block' : 'none';
   } else if (event.code === 'Space') {
     paused = !paused;
   } else {
@@ -168,6 +170,14 @@ overlay.style.cssText =
   'background:rgba(0,0,0,0.55);font:14px monospace;white-space:pre;' +
   'border-radius:6px;pointer-events:none;';
 document.body.appendChild(overlay);
+
+// The table of parts (kg and lb), at the bottom left. Show/hide with [P].
+const partsPanel = document.createElement('div');
+partsPanel.style.cssText =
+  'position:fixed;bottom:12px;left:12px;padding:10px 14px;color:#e8ecf4;display:none;' +
+  'background:rgba(0,0,0,0.55);font:13px monospace;white-space:pre;' +
+  'border-radius:6px;pointer-events:none;';
+document.body.appendChild(partsPanel);
 
 function sign(value: number, decimals = 1): string {
   return (value >= 0 ? '+' : '') + value.toFixed(decimals);
@@ -225,7 +235,9 @@ function frame(now: number) {
     sim.infoLines().join('\n') +
     `\nTime:     ${simTime.toFixed(1)} s\n\n` +
     sim.help.join('\n') +
-    '\n[C] camera  [H] hud  [E] export CSV  [R] reset  [Space] pause  [V] vehicle';
+    '\n[C] camera  [H] hud  [P] parts  [E] export CSV  [R] reset  [Space] pause  [V] vehicle';
+
+  if (partsPanel.style.display !== 'none') partsPanel.textContent = sim.partLines.join('\n');
 
   hud.draw(data, recorder);
 

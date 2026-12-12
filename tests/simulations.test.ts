@@ -193,3 +193,23 @@ describe('airplane simulation', () => {
     expect(plane.infoLines().join(' ')).toContain('on the ground');
   });
 });
+
+describe('table of parts of each vehicle', () => {
+  it('the quad shows its parts and the total in kg and lb', () => {
+    const lines = new QuadSimulation().partLines;
+    expect(lines[0]).toBe('Racing quad 5 inch');
+    expect(lines.some((line) => line.startsWith('TOTAL') && line.includes('0.600') && line.includes('1.323'))).toBe(true);
+  });
+
+  it('the airplane shows its parts, the total and the static margin', () => {
+    const lines = new AirplaneSimulation().partLines;
+    expect(lines[0]).toBe('Trainer plane 1.2 m');
+    expect(lines.some((line) => line.startsWith('TOTAL') && line.includes('1.000') && line.includes('2.205'))).toBe(true);
+    expect(lines.at(-1)).toContain('Static margin');
+  });
+
+  it('the mass of each vehicle is the total of its file', () => {
+    expect(new QuadSimulation().mass).toBeCloseTo(0.6, 6);
+    expect(new AirplaneSimulation().mass).toBeCloseTo(1, 6);
+  });
+});

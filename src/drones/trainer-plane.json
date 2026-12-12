@@ -1,0 +1,118 @@
+{
+  "formatVersion": 1,
+  "type": "airplane",
+  "name": "Trainer plane 1.2 m",
+  "parts": [
+    {
+      "name": "wing (foam, 1.2 m)",
+      "mass": { "kg": 0.25 },
+      "positionM": [-0.02, 0, 0],
+      "sizeM": [0.2, 0.015, 1.2]
+    },
+    {
+      "name": "fuselage",
+      "mass": { "kg": 0.2 },
+      "positionM": [-0.1, 0, 0],
+      "sizeM": [0.8, 0.09, 0.09]
+    },
+    {
+      "name": "horizontal tail",
+      "mass": { "kg": 0.03 },
+      "positionM": [-0.6, 0, 0],
+      "sizeM": [0.1, 0.005, 0.4]
+    },
+    {
+      "name": "vertical fin",
+      "mass": { "kg": 0.02 },
+      "positionM": [-0.6, 0.06, 0],
+      "sizeM": [0.1, 0.2, 0.005]
+    },
+    {
+      "name": "motor + propeller",
+      "mass": { "kg": 0.12 },
+      "positionM": [0.4, 0, 0],
+      "sizeM": [0.08, 0.04, 0.04]
+    },
+    {
+      "name": "battery 3S 2200 mAh",
+      "mass": { "kg": 0.19 },
+      "positionM": [0, -0.02, 0],
+      "sizeM": [0.1, 0.03, 0.035]
+    },
+    {
+      "name": "speed controller",
+      "mass": { "kg": 0.04 },
+      "positionM": [0.12, 0.01, 0],
+      "sizeM": [0.05, 0.02, 0.03]
+    },
+    {
+      "name": "receiver + 4 servos",
+      "mass": { "kg": 0.07 },
+      "positionM": [-0.05, 0, 0],
+      "sizeM": [0.08, 0.03, 0.05]
+    },
+    {
+      "name": "landing gear + wheels",
+      "mass": { "kg": 0.07 },
+      "positionM": [0.08, -0.07, 0],
+      "sizeM": [0.05, 0.08, 0.24]
+    },
+    {
+      "name": "wires, glue, hardware",
+      "mass": { "kg": 0.01 },
+      "positionM": [0, 0, 0],
+      "sizeM": [0.3, 0.02, 0.02]
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "left wing",
+      "orientation": "horizontal",
+      "positionM": [-0.02, 0, -0.3],
+      "areaM2": 0.12,
+      "spanM": 0.6,
+      "aspectRatio": 6,
+      "incidenceDeg": 3,
+      "dihedralDeg": 3,
+      "control": { "channel": "aileron", "effectDeg": 4 }
+    },
+    {
+      "name": "right wing",
+      "orientation": "horizontal",
+      "positionM": [-0.02, 0, 0.3],
+      "areaM2": 0.12,
+      "spanM": 0.6,
+      "aspectRatio": 6,
+      "incidenceDeg": 3,
+      "dihedralDeg": 3,
+      "control": { "channel": "aileron", "effectDeg": -4 }
+    },
+    {
+      "name": "horizontal tail",
+      "orientation": "horizontal",
+      "positionM": [-0.6, 0, 0],
+      "areaM2": 0.04,
+      "spanM": 0.4,
+      "aspectRatio": 4,
+      "incidenceDeg": -4,
+      "dihedralDeg": 0,
+      "control": { "channel": "elevator", "effectDeg": -6 }
+    },
+    {
+      "name": "vertical fin",
+      "orientation": "vertical",
+      "positionM": [-0.6, 0.06, 0],
+      "areaM2": 0.02,
+      "spanM": 0.2,
+      "aspectRatio": 2,
+      "incidenceDeg": 0,
+      "control": { "channel": "rudder", "effectDeg": -15 }
+    }
+  ],
+  "fuselageDragAreaM2": 0.003,
+  "propulsion": {
+    "positionM": [0.4, 0, 0],
+    "staticThrustN": 10,
+    "zeroThrustSpeedMs": 25
+  }
+}

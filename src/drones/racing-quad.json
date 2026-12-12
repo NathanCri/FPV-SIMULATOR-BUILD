@@ -1,0 +1,73 @@
+{
+  "formatVersion": 1,
+  "type": "quad",
+  "name": "Racing quad 5 inch",
+  "parts": [
+    {
+      "name": "carbon frame",
+      "mass": { "kg": 0.11 },
+      "positionM": [0, 0, 0],
+      "sizeM": [0.25, 0.006, 0.25]
+    },
+    {
+      "name": "motor M1 (front left)",
+      "tag": "motor1",
+      "mass": { "kg": 0.04 },
+      "positionM": [0.0883883476, 0.012, -0.0883883476],
+      "sizeM": [0.03, 0.03, 0.03]
+    },
+    {
+      "name": "motor M2 (front right)",
+      "tag": "motor2",
+      "mass": { "kg": 0.04 },
+      "positionM": [0.0883883476, 0.012, 0.0883883476],
+      "sizeM": [0.03, 0.03, 0.03]
+    },
+    {
+      "name": "motor M3 (back right)",
+      "tag": "motor3",
+      "mass": { "kg": 0.04 },
+      "positionM": [-0.0883883476, 0.012, 0.0883883476],
+      "sizeM": [0.03, 0.03, 0.03]
+    },
+    {
+      "name": "motor M4 (back left)",
+      "tag": "motor4",
+      "mass": { "kg": 0.04 },
+      "positionM": [-0.0883883476, 0.012, -0.0883883476],
+      "sizeM": [0.03, 0.03, 0.03]
+    },
+    {
+      "name": "battery 4S 1300 mAh",
+      "mass": { "kg": 0.18 },
+      "positionM": [-0.005, 0.03, 0],
+      "sizeM": [0.075, 0.03, 0.035]
+    },
+    {
+      "name": "flight controller + ESC",
+      "mass": { "kg": 0.04 },
+      "positionM": [0, 0.015, 0],
+      "sizeM": [0.036, 0.02, 0.036]
+    },
+    {
+      "name": "camera + video transmitter",
+      "mass": { "kg": 0.045 },
+      "positionM": [0.07, 0.025, 0],
+      "sizeM": [0.03, 0.03, 0.03]
+    },
+    {
+      "name": "receiver + antennas",
+      "mass": { "kg": 0.02 },
+      "positionM": [-0.04, 0.012, 0],
+      "sizeM": [0.03, 0.01, 0.03]
+    },
+    {
+      "name": "screws, wires, straps",
+      "mass": { "kg": 0.045 },
+      "positionM": [0, 0.005, 0],
+      "sizeM": [0.2, 0.02, 0.2]
+    }
+  ],
+  "motors": { "thrustCoeff": 1.5e-6, "torqueCoeff": 2.4e-8 },
+  "airDrag": { "linear": 0.6, "quadratic": 0.02 }
+}

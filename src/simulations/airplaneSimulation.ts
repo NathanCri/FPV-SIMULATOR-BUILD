@@ -10,7 +10,9 @@ import {
 import type { AirplaneState, FlightControls } from '../physics/airplane';
 import { PLANE_GROUND_CLEARANCE, applyPlaneGround } from '../physics/airplaneGround';
 import type { FlightStatus } from '../physics/airplaneGround';
-import { buildAirplane, createTrainerDesign } from '../parts/build';
+import { loadTrainerPlane } from '../drones/library';
+import { droneReport } from '../drones/report';
+import { airplaneParamsFromDrone } from '../parts/build';
 import { bodyToWorld } from '../physics/rotation';
 import { PLANE_CAMERAS } from '../render/cameras';
 import { createAirplaneModel, updateAirplaneModel } from '../render/airplaneModel';
@@ -39,8 +41,11 @@ export class AirplaneSimulation implements Simulation {
     '[M] assisted/manual   [F] start flying   [R] runway',
   ];
 
-  // Mass, inertia and the positions of wings, tail and motor come from the design
-  private readonly plane = buildAirplane(createTrainerDesign());
+  // The drone is the file src/drones/trainer-plane.json: mass, inertia and the
+  // positions of wings, tail and motor come from it
+  private readonly drone = loadTrainerPlane();
+  readonly partLines = droneReport(this.drone);
+  private readonly plane = airplaneParamsFromDrone(this.drone);
   private readonly airplaneModel = createAirplaneModel(this.plane);
   private readonly pilot = new AirplanePilot();
   private readonly assist = new AttitudeAssist();

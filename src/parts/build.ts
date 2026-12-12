@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
-import { createRacingQuadParts, createTrainerPlaneParts } from './examples';
 import { massProperties, principalMoments } from './massProperties';
 import type { Part } from './massProperties';
-import { createTrainerPlane } from '../physics/airplane';
+import { loadRacingQuad, loadTrainerPlane } from '../drones/library';
+import type { AirplaneDrone, QuadDrone, SurfaceSpec } from '../drones/schema';
+import { createTrainerAirfoil } from '../physics/aerodynamics';
 import type { AirplaneParams, Panel, Propulsion } from '../physics/airplane';
 import { MOTOR_COUNT } from '../physics/quadcopter';
 import type { QuadParams } from '../physics/quadcopter';
@@ -14,9 +15,12 @@ import type { QuadParams } from '../physics/quadcopter';
 
 // ---------------------------------------------------------------- quadcopter
 
-// `base` has what does not come from the parts: the thrust and torque
-// coefficients of the motors and propellers, and the air drag.
-export function buildQuad(parts: readonly Part[], base: QuadParams): QuadParams {
+// What does not come from the parts: the thrust and torque coefficients of the
+// motors and propellers, and the air drag. (A full QuadParams also works: its
+// mass, inertia and positions are ignored and replaced by the ones of the parts.)
+export type QuadBase = Omit<QuadParams, 'mass' | 'inertia' | 'armLength' | 'motorPositions'>;
+
+export function buildQuad(parts: readonly Part[], base: QuadBase): QuadParams {
   const properties = massProperties(parts);
 
   const motorPositions: Vector3[] = [];
@@ -38,8 +42,18 @@ export function buildQuad(parts: readonly Part[], base: QuadParams): QuadParams 
   };
 }
 
-export function createRacingQuadFromParts(base: QuadParams): QuadParams {
-  return buildQuad(createRacingQuadParts(), base);
+export function createRacingQuadFromParts(base: QuadBase): QuadParams {
+  return buildQuad(loadRacingQuad().parts, base);
+}
+
+// A quad drone (the content of a JSON file) as the numbers the physics uses.
+export function quadParamsFromDrone(drone: QuadDrone): QuadParams {
+  return buildQuad(drone.parts, {
+    thrustCoeff: drone.thrustCoeff,
+    torqueCoeff: drone.torqueCoeff,
+    linearDrag: drone.linearDrag,
+    quadraticDrag: drone.quadraticDrag,
+  });
 }
 
 // ------------------------------------------------------------------ airplane
@@ -71,14 +85,56 @@ export function buildAirplane(design: AirplaneDesign): AirplaneParams {
   };
 }
 
-// The trainer: the surfaces are the ones we already had, the parts are the list
-// of real components.
-export function createTrainerDesign(parts: Part[] = createTrainerPlaneParts()): AirplaneDesign {
-  const base = createTrainerPlane();
-  return {
-    parts,
-    surfaces: base.panels,
-    fuselageDragArea: base.fuselageDragArea,
-    propulsion: base.propulsion,
+// A surface of the file (angles in degrees, dihedral and orientation) as the
+// panel the aerodynamics uses (unit vectors, radians).
+export function surfaceToPanel(spec: SurfaceSpec): Panel {
+  const dihedral = (spec.dihedralDeg * Math.PI) / 180;
+  // The tip is higher than the root: the lift leans toward the middle of the plane
+  const side = Math.sign(spec.position.z);
+  const normal =
+    spec.orientation === 'vertical'
+      ? new Vector3(0, 0, 1)
+      : new Vector3(0, Math.cos(dihedral), -side * Math.sin(dihedral));
+  const panel: Panel = {
+    name: spec.name,
+    position: spec.position.clone(),
+    chord: new Vector3(1, 0, 0),
+    normal,
+    area: spec.area,
+    span: spec.span,
+    airfoil: createTrainerAirfoil(spec.aspectRatio),
+    incidence: (spec.incidenceDeg * Math.PI) / 180,
   };
+  if (spec.control) {
+    panel.control = {
+      channel: spec.control.channel,
+      maxDeflection: (spec.control.effectDeg * Math.PI) / 180,
+    };
+  }
+  return panel;
+}
+
+export function airplaneDesignFromDrone(drone: AirplaneDrone): AirplaneDesign {
+  return {
+    parts: drone.parts,
+    surfaces: drone.surfaces.map(surfaceToPanel),
+    fuselageDragArea: drone.fuselageDragArea,
+    propulsion: {
+      position: drone.propulsion.position.clone(),
+      direction: new Vector3(1, 0, 0), // the propeller pushes straight forward
+      staticThrust: drone.propulsion.staticThrust,
+      zeroThrustSpeed: drone.propulsion.zeroThrustSpeed,
+    },
+  };
+}
+
+// An airplane drone (the content of a JSON file) as the numbers the physics uses.
+export function airplaneParamsFromDrone(drone: AirplaneDrone): AirplaneParams {
+  return buildAirplane(airplaneDesignFromDrone(drone));
+}
+
+// The standard trainer. With `parts` you can try other parts on the same wings.
+export function createTrainerDesign(parts?: Part[]): AirplaneDesign {
+  const drone = loadTrainerPlane();
+  return airplaneDesignFromDrone(parts ? { ...drone, parts } : drone);
 }
