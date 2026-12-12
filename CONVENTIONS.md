@@ -44,3 +44,11 @@
 - A body with equal inertia on all axes (a sphere) has no gyroscopic effect.
 - Solid box of mass m and sides sx (x), sy (y), sz (z): Ixx = m·(sy² + sz²)/12, Iyy = m·(sx² + sz²)/12, Izz = m·(sx² + sy²)/12.
 - Code: src/physics/rigidBody.ts. Tests: tests/rigidBody.test.ts.
+
+
+## Orientation update
+- dq/dt = ½·q ⊗ (ω_body, 0). In code we use the exact step for a constant ω: q_new = q ⊗ Δq, where Δq is a rotation of |ω|·dt around ω/|ω|.
+- ω is in the BODY frame, so the increment multiplies q on the RIGHT.
+- Always normalize q after each step.
+- Order inside one step: update ω from the torque with RK4, then advance q using the average of the old and new ω (second-order accurate).
+- Check for the physics: with no torque, the rotational energy and the angular momentum (in the WORLD frame) must stay constant. See tests/rotationDynamics.test.ts.
