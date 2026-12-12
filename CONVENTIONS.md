@@ -73,3 +73,24 @@
   - Motor speed = sqrt(max(T, 0) / kT).
 - Order inside one vehicle step: the motors move toward their targets first, then the body moves with the new motor speeds.
 - Code: src/physics/motors.ts, src/physics/vehicle.ts, src/control/mixer.ts. Tests: tests/motors.test.ts, tests/vehicle.test.ts, tests/mixer.test.ts.
+
+
+## Attitude controller (angle mode)
+- Pilot angles: roll > 0 banks to the right, pitch > 0 raises the nose, yaw is the heading around the world +y axis. Target orientation = yaw, then roll, then pitch (targetOrientation in src/control/attitude.ts).
+- Orientation error = q⁻¹ ⊗ q_target, as a rotation vector in the BODY frame, always by the shortest way (negate the quaternion if w < 0).
+- Cascade: angle error → P → desired rate (limited to maxRate) → PID on the rate error → angular acceleration α (rad/s²) → torque τ = I·α + ω × (I·ω).
+- Gains are in terms of acceleration, so they do not depend on the inertia of the drone.
+- The integral term of every PID has a limit (anti-windup). Keep ki small: a large ki charges up during big disturbances and leaves a slow tail.
+- Order in one control tick: controller → mixer → motors (with delay) → body.
+- Code: src/control/pid.ts, src/control/attitude.ts. Tests: tests/pid.test.ts, tests/attitude.test.ts.
+
+
+## Flying the quad (keyboard, angle mode)
+- Keys: W/S climb/descend, A/D turn left/right, Up/Down arrows fly forward/backward (nose down/up), Left/Right arrows bank, R reset, Space pause.
+- Keys move virtual sticks smoothly (4 per second). The sticks are in [-1, 1]; roll and pitch sticks command up to 30° of tilt, the yaw stick turns the target heading at up to 2 rad/s.
+- Yaw is positive counter-clockwise seen from above (rotation around +y).
+- A centered throttle stick means HOVER (thrust = weight). Full stick = ±50 % of the weight. Altitude assist: thrust is divided by cos(tilt), limited to 2x the weight.
+- Air drag: F = −(c1 + c2·|v|)·v. The base racing quad has no drag (so the physics tests stay exact); withAirDrag() adds c1 = 0.6 N·s/m and c2 = 0.02 N·s²/m² for flying.
+- Ground: the body center rests at 0.03 m. The quad cannot go below it, vertical speed is zeroed and horizontal speed dies out with a 0.15 s time constant.
+- Units for display only: 1 kg = 2.20462 lb, 1 m = 3.28084 ft, 1 m/s = 3.6 km/h = 2.23694 mph.
+- Code: src/control/pilot.ts, src/control/flightController.ts, src/physics/ground.ts, src/units.ts, src/render/quadModel.ts, src/main.ts.

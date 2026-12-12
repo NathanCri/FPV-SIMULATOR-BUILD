@@ -1,40 +1,55 @@
 import * as THREE from 'three';
-import {
-  boxInertia,
-  stepRotation,
-  type RotationState,
-} from './physics/rigidBody';
+import { FlightController } from './control/flightController';
+import { createQuadModel, spinPropellers } from './render/quadModel';
 import { PHYSICS_DT } from './physics/constants';
+import { GROUND_CLEARANCE, applyGround } from './physics/ground';
+import { createRacingMotor } from './physics/motors';
+import { createRacingQuad, withAirDrag } from './physics/quadcopter';
+import { createVehicle, stepVehicle, type Vehicle } from './physics/vehicle';
+import {
+  kgToLb,
+  metersToFeet,
+  msToKmh,
+  msToMph,
+  radToDeg,
+} from './units';
 
-// A torque-free box floating in space: 3 m (x) x 2 m (y) x 1 m (z), 12 kg.
-// All three inertias are different: x = smallest, y = INTERMEDIATE, z = largest.
-const SIZE = new THREE.Vector3(3, 2, 1);
-const MASS = 12;
-const INERTIA = boxInertia(MASS, SIZE.x, SIZE.y, SIZE.z);
+// ---- Simulation setup ----
+const params = withAirDrag(createRacingQuad());
+const motor = createRacingMotor();
+const flight = new FlightController(params);
 
-const SPIN = 3; // rad/s around the main axis
-const WOBBLE = 0.05; // rad/s, a tiny push on the other two axes
-const NO_TORQUE = new THREE.Vector3(0, 0, 0);
-
-interface Preset {
-  label: string;
-  omega: THREE.Vector3;
+function newVehicle(): Vehicle {
+  const vehicle = createVehicle(0); // motors stopped, quad on the ground
+  vehicle.state.position.y = GROUND_CLEARANCE;
+  return vehicle;
 }
 
-const PRESETS: Record<string, Preset> = {
-  '1': {
-    label: 'eixo x (menor inércia): ESTÁVEL',
-    omega: new THREE.Vector3(SPIN, WOBBLE, WOBBLE),
-  },
-  '2': {
-    label: 'eixo y (inércia INTERMEDIÁRIA): INSTÁVEL, vai capotar!',
-    omega: new THREE.Vector3(WOBBLE, SPIN, WOBBLE),
-  },
-  '3': {
-    label: 'eixo z (maior inércia): ESTÁVEL',
-    omega: new THREE.Vector3(WOBBLE, WOBBLE, SPIN),
-  },
-};
+let vehicle = newVehicle();
+let paused = false;
+
+// ---- Keyboard ----
+const pressed = new Set<string>();
+const CONTROL_KEYS = new Set([
+  'KeyW', 'KeyS', 'KeyA', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+]);
+
+window.addEventListener('keydown', (event) => {
+  if (CONTROL_KEYS.has(event.code) || event.code === 'Space') {
+    event.preventDefault(); // stops the arrows and space from scrolling the page
+  }
+  if (event.code === 'KeyR') {
+    vehicle = newVehicle();
+    flight.reset();
+  } else if (event.code === 'Space') {
+    paused = !paused;
+  } else {
+    pressed.add(event.code);
+  }
+});
+window.addEventListener('keyup', (event) => pressed.delete(event.code));
+window.addEventListener('blur', () => pressed.clear());
 
 // ---- Rendering setup ----
 document.body.style.margin = '0';
@@ -45,36 +60,56 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x10141c);
+scene.background = new THREE.Color(0x1a2233);
+scene.fog = new THREE.Fog(0x1a2233, 30, 120);
+
+scene.add(new THREE.HemisphereLight(0xdde8ff, 0x303848, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(5, 10, 3);
+scene.add(sun);
+
+// Ground: a grid with 1 m cells
+scene.add(new THREE.GridHelper(400, 400, 0x5a6a88, 0x2c3548));
+
+// Posts around the field, so that the movement is easy to see
+const postMaterial = new THREE.MeshLambertMaterial({ color: 0xe0a030 });
+let seed = 12345;
+function random(): number {
+  seed = (seed * 1664525 + 1013904223) % 4294967296;
+  return seed / 4294967296;
+}
+for (let i = 0; i < 60; i++) {
+  const height = 1 + random() * 4;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, height, 12), postMaterial);
+  const angle = random() * Math.PI * 2;
+  const distance = 8 + random() * 40;
+  post.position.set(Math.cos(angle) * distance, height / 2, Math.sin(angle) * distance);
+  scene.add(post);
+}
+
+// Landing pad under the starting point
+const pad = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.6, 0.6, 0.01, 32),
+  new THREE.MeshLambertMaterial({ color: 0x3a6ea5 }),
+);
+pad.position.y = 0.005;
+scene.add(pad);
+
+const quadModel = createQuadModel(params);
+scene.add(quadModel.group);
 
 const camera = new THREE.PerspectiveCamera(
-  50,
+  60,
   window.innerWidth / window.innerHeight,
-  0.1,
-  200,
+  0.05,
+  300,
 );
-camera.position.set(6, 4, 9);
-camera.lookAt(0, 0, 0);
 
-const grid = new THREE.GridHelper(40, 40, 0x44506a, 0x2a3142);
-grid.position.y = -3;
-scene.add(grid);
-
-// Faces: +x red, -x dark red, +y green, -y dark green, +z blue, -z dark blue
-const faceColors = [0xe74c3c, 0xa93226, 0x2ecc71, 0x1e8449, 0x3498db, 0x21618c];
-const geometry = new THREE.BoxGeometry(SIZE.x, SIZE.y, SIZE.z);
-const box = new THREE.Mesh(
-  geometry,
-  faceColors.map((color) => new THREE.MeshBasicMaterial({ color })),
-);
-box.add(
-  new THREE.LineSegments(
-    new THREE.EdgesGeometry(geometry),
-    new THREE.LineBasicMaterial({ color: 0x000000 }),
-  ),
-);
-box.add(new THREE.AxesHelper(2.5)); // body axes: x red, y green, z blue
-scene.add(box);
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
 
 // ---- On-screen text ----
 const overlay = document.createElement('div');
@@ -84,43 +119,33 @@ overlay.style.cssText =
   'border-radius:6px;pointer-events:none;';
 document.body.appendChild(overlay);
 
-function fmt(value: number): string {
-  return (value >= 0 ? '+' : '') + value.toFixed(2);
+function sign(value: number, decimals = 1): string {
+  return (value >= 0 ? '+' : '') + value.toFixed(decimals);
 }
 
-// ---- Simulation state ----
-let currentKey = '2';
-let state: RotationState = newState(currentKey);
-let time = 0;
-let paused = false;
+// ---- Camera that follows the quad from behind (heading only, no roll) ----
+const BODY_X = new THREE.Vector3(1, 0, 0);
+const BODY_Y = new THREE.Vector3(0, 1, 0);
+const BODY_Z = new THREE.Vector3(0, 0, 1);
+const cameraTarget = new THREE.Vector3();
+const cameraPosition = new THREE.Vector3(-1.5, 1, 0);
 
-function newState(key: string): RotationState {
-  const preset = PRESETS[key];
-  return {
-    orientation: new THREE.Quaternion(),
-    omega: preset ? preset.omega.clone() : new THREE.Vector3(),
-  };
+function updateCamera(dt: number) {
+  const { position, orientation } = vehicle.state;
+  const nose = BODY_X.clone().applyQuaternion(orientation);
+  const heading = Math.atan2(-nose.z, nose.x);
+
+  // 1.4 m behind and 0.5 m above the quad, following only its heading
+  const behind = new THREE.Vector3(-1.4, 0.5, 0).applyAxisAngle(BODY_Y, heading);
+  const wanted = position.clone().add(behind);
+  wanted.y = Math.max(wanted.y, 0.15);
+
+  const blend = 1 - Math.exp(-dt * 5);
+  cameraPosition.lerp(wanted, blend);
+  cameraTarget.lerp(position, blend);
+  camera.position.copy(cameraPosition);
+  camera.lookAt(cameraTarget);
 }
-
-function restart(key: string) {
-  currentKey = key;
-  state = newState(key);
-  time = 0;
-}
-
-window.addEventListener('keydown', (event) => {
-  if (PRESETS[event.key]) {
-    restart(event.key);
-  } else if (event.code === 'Space') {
-    paused = !paused;
-  }
-});
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
 
 // ---- Main loop: fixed physics step with an accumulator ----
 let accumulator = 0;
@@ -133,22 +158,41 @@ function frame(now: number) {
   if (!paused) {
     accumulator += elapsed;
     while (accumulator >= PHYSICS_DT) {
-      state = stepRotation(INERTIA, state, NO_TORQUE, PHYSICS_DT);
-      time += PHYSICS_DT;
+      const targets = flight.update(vehicle, pressed, PHYSICS_DT);
+      const next = stepVehicle(params, motor, vehicle, targets, PHYSICS_DT);
+      vehicle = { ...next, state: applyGround(next.state, PHYSICS_DT) };
       accumulator -= PHYSICS_DT;
     }
+    spinPropellers(quadModel, vehicle.motorSpeeds, elapsed);
   }
 
-  box.quaternion.copy(state.orientation);
+  const { position, velocity, orientation } = vehicle.state;
+  quadModel.group.position.copy(position);
+  quadModel.group.quaternion.copy(orientation);
+  updateCamera(elapsed);
 
-  const preset = PRESETS[currentKey];
+  // Values for the screen (conversions only happen here)
+  const nose = BODY_X.clone().applyQuaternion(orientation);
+  const right = BODY_Z.clone().applyQuaternion(orientation);
+  const heading = Math.atan2(-nose.z, nose.x);
+  const pitch = Math.asin(Math.min(1, Math.max(-1, nose.y)));
+  const roll = Math.asin(Math.min(1, Math.max(-1, -right.y)));
+  const altitude = position.y - GROUND_CLEARANCE;
+  const speed = velocity.length();
+  const motorPercent = vehicle.motorSpeeds
+    .map((value, i) => `M${i + 1} ${Math.round((100 * value) / motor.maxSpeed)}%`)
+    .join('  ');
+
   overlay.textContent =
-    'Caixa sem torque (3 x 2 x 1 m, 12 kg)\n' +
-    `Inércia (kg·m²): x ${INERTIA.x.toFixed(1)}  y ${INERTIA.y.toFixed(1)}  z ${INERTIA.z.toFixed(1)}\n` +
-    `Giro: ${preset ? preset.label : ''}\n` +
-    `t = ${time.toFixed(2)} s${paused ? '  (PAUSADO)' : ''}\n` +
-    `ωx ${fmt(state.omega.x)}   ωy ${fmt(state.omega.y)}   ωz ${fmt(state.omega.z)}  (rad/s)\n\n` +
-    '[1] eixo x   [2] eixo y (capota)   [3] eixo z   [Espaço] pausa';
+    `FPV Simulator - quadcopter, angle mode${paused ? '  (PAUSED)' : ''}\n` +
+    `Mass:     ${params.mass.toFixed(3)} kg (${kgToLb(params.mass).toFixed(3)} lb)\n` +
+    `Altitude: ${altitude.toFixed(2)} m (${metersToFeet(altitude).toFixed(1)} ft)\n` +
+    `Speed:    ${speed.toFixed(1)} m/s (${msToKmh(speed).toFixed(1)} km/h, ${msToMph(speed).toFixed(1)} mph)\n` +
+    `Roll ${sign(radToDeg(roll))}°  Pitch ${sign(radToDeg(pitch))}°  Heading ${sign(radToDeg(heading), 0)}°\n` +
+    `Motors:   ${motorPercent}\n\n` +
+    '[W/S] climb/descend   [A/D] turn left/right\n' +
+    '[Arrows] fly forward/back, bank left/right\n' +
+    '[R] reset   [Space] pause';
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

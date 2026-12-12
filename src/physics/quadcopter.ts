@@ -9,6 +9,8 @@ export interface QuadParams {
   armLength: number; // m, distance from the center to each motor
   thrustCoeff: number; // kT: thrust = kT * w² (N per (rad/s)²)
   torqueCoeff: number; // kQ: reaction torque = kQ * w² (N·m per (rad/s)²)
+  linearDrag?: number; // N per (m/s): air drag proportional to the speed (rotors)
+  quadraticDrag?: number; // N per (m/s)²: air drag proportional to the speed squared
 }
 
 // X configuration, seen from above (+x forward, +z right):
@@ -19,7 +21,7 @@ export interface QuadParams {
 // (x, z) are the signs of the motor position on each axis.
 // reactionSign: sign of the reaction torque the motor applies on the body
 // around +y. Neighbors spin in opposite directions; diagonals spin the same way.
-const MOTORS = [
+export const MOTORS = [
   { x: +1, z: -1, reactionSign: +1 }, // M1 front-left
   { x: +1, z: +1, reactionSign: -1 }, // M2 front-right
   { x: -1, z: +1, reactionSign: +1 }, // M3 back-right
@@ -37,6 +39,17 @@ export function createRacingQuad(): QuadParams {
     thrustCoeff: 1.5e-6,
     torqueCoeff: 2.4e-8,
   };
+}
+
+// The same quad with air drag. Without it, a quad that stops pushing keeps
+// moving forever, which is correct in a vacuum but impossible to fly.
+// Rotor drag is mostly linear in the speed; the body adds a quadratic part.
+export function withAirDrag(
+  params: QuadParams,
+  linearDrag = 0.6,
+  quadraticDrag = 0.02,
+): QuadParams {
+  return { ...params, linearDrag, quadraticDrag };
 }
 
 // Motor speed (rad/s) at which the total thrust equals the weight.
@@ -104,6 +117,13 @@ export function stepQuad(
     params.mass,
   );
   acceleration.y -= GRAVITY;
+
+  // Air drag always opposes the velocity: F = -(c1 + c2·|v|)·v
+  const dragCoeff =
+    (params.linearDrag ?? 0) +
+    (params.quadraticDrag ?? 0) * state.velocity.length();
+  acceleration.addScaledVector(state.velocity, -dragCoeff / params.mass);
+
   const velocity = state.velocity.clone().addScaledVector(acceleration, dt);
   const position = state.position.clone().addScaledVector(velocity, dt);
 
