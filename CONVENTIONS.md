@@ -89,16 +89,108 @@
 - Keys: W/S climb/descend, A/D turn left/right, Up/Down arrows fly forward/backward (nose down/up), Left/Right arrows bank, R reset, Space pause.
 - Keys move virtual sticks smoothly (4 per second). The sticks are in [-1, 1]; roll and pitch sticks command up to 30° of tilt, the yaw stick turns the target heading at up to 2 rad/s.
 - Yaw is positive counter-clockwise seen from above (rotation around +y).
-- A centered throttle stick means HOVER (thrust = weight). Full stick = ±50 % of the weight. Altitude assist: thrust is divided by cos(tilt), limited to 2x the weight.
+The base createRacingQuad() has no drag (so the physics tests stay exact). The simulation reads the drag from airDrag in src/drones/racing-quad.json (c1 = 0.6, c2 = 0.02).
 - Air drag: F = −(c1 + c2·|v|)·v. The base racing quad has no drag (so the physics tests stay exact); withAirDrag() adds c1 = 0.6 N·s/m and c2 = 0.02 N·s²/m² for flying.
 - Ground: the body center rests at 0.03 m. The quad cannot go below it, vertical speed is zeroed and horizontal speed dies out with a 0.15 s time constant.
 - Units for display only: 1 kg = 2.20462 lb, 1 m = 3.28084 ft, 1 m/s = 3.6 km/h = 2.23694 mph.
-- Code: src/control/pilot.ts, src/control/flightController.ts, src/physics/ground.ts, src/units.ts, src/render/quadModel.ts, src/main.ts.npm test -- --run
+- Code: src/control/pilot.ts, src/control/flightController.ts, src/physics/ground.ts, src/units.ts, src/render/quadModel.ts, src/main.ts.
 
 ## Cameras, HUD and telemetry
 
-- Cameras live in `src/render/cameras.ts`. Each mode (chase, fpv, fixed) has a target pose computed from the quad state; `CameraRig` smooths the movement. The FPV camera is rigid (no smoothing).
+- Cameras live in `src/render/cameras.ts`. Each mode (chase, fpv, fixed) has a target pose computed from the vehicle state; `CameraRig` smooths the movement. The FPV camera is rigid (no smoothing).
 - Flight data (altitude, speed, roll, pitch, heading) is computed in ONE place: `src/telemetry/flightData.ts`, always in SI units and radians. Conversions happen only when drawing.
 - Roll is positive with the right side down. Pitch is positive with the nose up. Heading is positive when turning left, seen from above.
 - Telemetry is recorded at 20 Hz (not at every physics step) and keeps the last 60 s. CSV angles are in degrees.
 - The HUD is drawing only: it must never change the simulation.
+
+## Wing aerodynamics
+
+- Everything is in SI units. Air density is `AIR_DENSITY = 1.225` kg/m³ (`src/physics/constants.ts`). Dynamic pressure q = ½·ρ·V².
+- Angle of attack α is the angle between the chord of the surface and the air that hits it. Positive α = the front edge is up relative to the airflow.
+- Lift coefficient: CL = (1 − σ)·linear + σ·flat plate. Linear: CL = cl0 + clAlpha·α. Flat plate: CL = 2·sinα·cosα. σ is a smooth switch around the stall angle (`blendSharpness` tells how abrupt it is), so there is no jump at the stall.
+- Lift slope of a finite wing: clAlpha = π·AR / (1 + √(1 + (AR/2)²)). A short wing (small aspect ratio AR) gives less lift per radian.
+- Drag coefficient: parasite drag + induced drag CL²/(π·e·AR), blended into the flat plate 2·sin²α after the stall.
+- The trainer wing stalls at 15°. Its peak CL is about 0.9, at about 13°.
+- Lift is perpendicular to the airflow. Drag is along the airflow, opposite to the motion.
+- Code: src/physics/aerodynamics.ts. Tests: tests/aerodynamics.test.ts.
+
+## Airplane (rigid body with panels)
+
+- The airplane uses the SAME state as the quad (position, velocity, quaternion, angular velocity), so integration, telemetry, cameras and HUD work for both.
+- It is a rigid body with aerodynamic PANELS: left wing, right wing, horizontal tail, vertical fin. Each panel has a position (from the center of mass), a chord direction, a normal, an area and an airfoil.
+- Every panel feels its OWN airflow: v + ω × r (the speed of the body plus the speed caused by the rotation at that point). That is how damping and stability appear by themselves: when the plane pitches up, the tail moves down, feels more angle of attack and pushes the nose back. There are no extra "stability formulas".
+- Panel angle of attack: α = atan2(−w, u) + incidence + control deflection, where (u, w) is the airflow along the chord and along the normal.
+- Dihedral: the wing tips are higher than the roots. The lift of each wing leans a little toward the middle of the plane, which gives roll stability.
+- Fuselage drag is one number: the drag area `fuselageDragArea` (m²), the drag coefficient times the frontal area.
+- Trainer (from `src/drones/trainer-plane.json`): 1 kg, wing 1.2 m span with area 0.24 m² (aspect ratio 6), tail area 0.04 m², fin area 0.02 m², dihedral 3°, wing incidence +3°, tail incidence −4°.
+- `trimGlide` finds the speed of a steady glide (about 12.4 m/s, α about 2.7°, lift/drag about 7). `trimLevelFlight` finds the speed, the thrust and the angle for level flight (about 12.4 m/s with throttle about 0.70); it includes the pitching moment of the thrust.
+- Code: src/physics/airplane.ts. Tests: tests/airplane.test.ts, tests/airplaneControls.test.ts.
+
+## Airplane controls and propeller
+
+- Controls: throttle 0..1, elevator +1 = stick back = nose up, aileron +1 = roll right (right side down), rudder +1 = nose turns right.
+- A control surface does not move a drawing: it changes the angle of attack of its panel. `effect` is the change at input +1, and it already counts that a real flap is less effective than a moving panel.
+- Trainer effects: elevator −6° (stick back pushes the tail down), ailerons +4° on the left wing and −4° on the right (opposite sides), rudder −15°.
+- Propeller thrust: T = Tstatic·r·(r − Va/V0). r = throttle, Va = airspeed along the propeller axis, V0 = speed where the thrust is 0 at full throttle. Never negative (a windmilling propeller is ignored). Trainer: Tstatic = 10 N, V0 = 25 m/s.
+- The thrust is applied at the position of the motor. If the motor is above or below the center of mass, it makes a pitching moment.
+- Code: src/physics/airplane.ts. Tests: tests/airplaneControls.test.ts.
+
+## Airplane on the ground
+
+- The center of mass rests 0.1 m above the ground (`PLANE_GROUND_CLEARANCE`), so the wheels touch.
+- Crash: touching the ground with a sink rate above 3 m/s (`MAX_LANDING_SINK_RATE`) or tilted more than 35°.
+- On the ground there is rolling friction, and the wheels keep the wings level.
+- `FlightStatus` is `'flying'`, `'landed'` or `'crashed'`.
+- Altitude on the screen is measured from the ground of each vehicle (`groundOffset`): 0.03 m for the quad, 0.1 m for the airplane.
+- Code: src/physics/airplaneGround.ts. Tests: tests/airplaneGround.test.ts.
+
+## Flying the airplane (keyboard)
+
+- Keys: W/S throttle (it stays where you leave it), X throttle to zero, Up/Down arrows nose down/up (like a real stick: forward = nose down), Left/Right arrows roll, A/D rudder, F start flying at 25 m, M assisted/manual, R back to the runway.
+- The sticks move smoothly (they reach the key position in about 0.2 s and come back to the center faster). The stick range is limited: elevator 0.8, aileron 0.6, rudder 0.6 of the full deflection. Throttle goes from 0 to full in 2.5 s.
+- ASSISTED mode (default): the roll stick asks for a bank angle (up to ±45°). The pitch stick asks for a CLIMB RATE (up to ±3 m/s). With the stick centered the plane holds its altitude. A plane that is not touched does not climb by itself.
+- Assist details: bank compensation (more elevator in a turn, so the plane does not lose altitude), stall protection (if α goes above 7° the assist pushes the nose down), and on the ground the nose stays down until you pull.
+- MANUAL mode (key M): the sticks move the control surfaces directly, as in a real plane. The plane can stall.
+- Code: src/control/airplanePilot.ts, src/control/airplaneAssist.ts. Tests: tests/airplanePilot.test.ts, tests/airplaneAssist.test.ts.
+
+## Vehicles and simulations
+
+- `main.ts` only talks to the `Simulation` interface (`src/simulations/types.ts`). The physics, the keyboard, the 3D model, the cameras and the table of parts of each vehicle are inside its simulation: `QuadSimulation` and `AirplaneSimulation`.
+- A simulation has: title, model, cameras, mass, groundOffset, hasRunway, controlKeys, help, partLines, state, motorSpeeds, maxMotorSpeed, reset(), handleKey(), step(), updateModel(), infoLines().
+- Each vehicle has its own camera config (`QUAD_CAMERAS`, `PLANE_CAMERAS` in src/render/cameras.ts): chase distance, height and field of view, the FPV camera position and tilt, and the place of the fixed camera.
+- Keys that are not about one vehicle: V switch vehicle, C camera, H HUD, P table of parts, E export CSV, R reset, Space pause.
+- To add a new vehicle: write a new class that implements `Simulation` and add it to the list in `main.ts`. Nothing else changes.
+- Code: src/simulations/. Tests: tests/simulations.test.ts.
+
+## Parts, center of mass and inertia
+
+- A drone is a list of PARTS. A part has: name, mass (kg), position (m), size (m, a box around the part, used for its inertia) and an optional tag.
+- Total mass = sum of the masses. Center of mass (CG) = Σ(mass·position) / total mass.
+- Inertia: each part is a box (I = m/12·(b² + c²) around its own center), moved to the CG with the parallel axis theorem. The result is a full tensor.
+- The physics uses the diagonal of the tensor (the principal moments). For a symmetric drone the off-diagonal terms are zero. `inertiaAsymmetry` tells how far a design is from that.
+- The design frame: +x forward, +y up, +z right. The origin can be anywhere (for example the nose). The physics always measures everything from the CG.
+- When a part moves, the CG moves, and the wings, tail and motors are in other places relative to the CG. That is what changes the flight.
+- Code: src/parts/massProperties.ts. Tests: tests/massProperties.test.ts.
+
+## From parts to physics
+
+- Quad (`buildQuad`): the motors are the parts with the tags `motor1` (front left), `motor2` (front right), `motor3` (back right) and `motor4` (back left). Their positions are measured from the CG. `armLength` is the mean horizontal distance of the motors to the CG.
+- Quad mixer: with perfect X motors, the simple mixer is used. With real motor positions, `mixGeneral` solves a 4×4 system (total thrust, roll torque, pitch torque, yaw torque) with Gaussian elimination. A battery that is not in the middle makes the motors turn at different speeds even in hover.
+- Airplane (`buildAirplane`): the panel positions and the motor position are measured from the CG. Mass and inertia come from the parts. The surfaces, the motor and the fuselage drag come from the drone file.
+- Static margin = distance from the CG to the neutral point, divided by the wing chord. Positive = stable (the tail wins), negative = unstable (the plane flips). Model airplanes usually have 5% to 15%. The trainer has about 47%.
+- The neutral point is found by changing α a little and looking at the pitching moment and the lift (`neutralPointOffset`).
+- Battery 5 cm forward: the plane flies faster with a smaller angle. 5 cm back: slower. Heavy tail: the margin becomes negative and the plane tumbles.
+- Code: src/parts/build.ts, src/physics/airplaneStability.ts, src/control/mixer.ts. Tests: tests/partsToPhysics.test.ts.
+
+## Drone files (JSON)
+
+- Each drone is a JSON file in `src/drones` (`racing-quad.json`, `trainer-plane.json`). Edit the file and the drone changes. The format is explained in `src/drones/README.md`.
+- Every number with a unit has the unit in its name: `positionM`, `sizeM`, `areaM2`, `spanM`, `staticThrustN`, `zeroThrustSpeedMs`, `incidenceDeg`, `dihedralDeg`, `effectDeg`.
+- Mass is `{ "kg": 0.11 }` or `{ "lb": 0.24 }` (exactly one). It is converted to kg when the file is read. The physics never sees pounds.
+- Positions are `[x, y, z]` = `[forward, up, right]`.
+- Unknown fields are errors, so a typo does not silently become a default. The loader reports ALL the problems at once, with the place of each one (`parts[3].mass: ...`).
+- `droneToJson` saves a drone (always in kg). Reading and saving again gives the same drone.
+- Every `load...` function in `src/drones/library.ts` gives a fresh copy, so the caller can change it freely.
+- To add a drone: copy a file, change it, and add a `load...` function in `library.ts`.
+- The table of parts (key P) shows each part in kg and lb, the percentage of the total, the CG and, for airplanes, the static margin.
+- Code: src/drones/schema.ts, src/drones/library.ts, src/drones/report.ts, src/parts/report.ts. Tests: tests/droneFile.test.ts.
