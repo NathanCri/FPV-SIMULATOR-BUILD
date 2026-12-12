@@ -9,6 +9,11 @@ export interface QuadParams {
   armLength: number; // m, distance from the center to each motor
   thrustCoeff: number; // kT: thrust = kT * w² (N per (rad/s)²)
   torqueCoeff: number; // kQ: reaction torque = kQ * w² (N·m per (rad/s)²)
+  // Where each motor is, relative to the center of mass, in the BODY frame (m).
+  // If missing, the motors are in the perfect X shape around the center of mass
+  // (armLength). A quad built from parts has the real positions: a battery that is
+  // not in the middle moves the center of mass away from the middle of the motors.
+  motorPositions?: readonly Vector3[];
   linearDrag?: number; // N per (m/s): air drag proportional to the speed (rotors)
   quadraticDrag?: number; // N per (m/s)²: air drag proportional to the speed squared
 }
@@ -78,8 +83,11 @@ export function thrustAndTorque(
     const thrust = params.thrustCoeff * speed * speed;
     totalThrust += thrust;
     // Torque of the thrust: r x F, with r = (x, 0, z) and F = (0, thrust, 0)
-    torque.x += -motor.z * offset * thrust;
-    torque.z += motor.x * offset * thrust;
+    const position = params.motorPositions?.[i];
+    const x = position ? position.x : motor.x * offset;
+    const z = position ? position.z : motor.z * offset;
+    torque.x += -z * thrust;
+    torque.z += x * thrust;
     // Reaction torque of the propeller drag, around the vertical axis
     torque.y += motor.reactionSign * params.torqueCoeff * speed * speed;
   });

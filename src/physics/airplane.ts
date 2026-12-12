@@ -326,32 +326,47 @@ export interface LevelTrim {
 // Returns undefined if the motor is too weak to fly level at that speed.
 export function trimLevelFlight(plane: AirplaneParams): LevelTrim | undefined {
   const glide = trimGlide(plane);
-  const alpha = glide.alpha;
   const still = new Vector3();
-  const flow = (speed: number): Vector3 =>
-    new Vector3(Math.cos(alpha), -Math.sin(alpha), 0).multiplyScalar(speed);
+  const flowAt = (angle: number, speed: number): Vector3 =>
+    new Vector3(Math.cos(angle), -Math.sin(angle), 0).multiplyScalar(speed);
 
-  // In level flight the nose is at angle `alpha` above the horizon, so the world
-  // vertical axis, written in the body frame, is the y axis turned by `alpha`.
-  const upInBody = new Vector3(Math.sin(alpha), Math.cos(alpha), 0);
-  const flightDirection = flow(1); // the airplane moves horizontally
-  const unitAirUp = aerodynamics(plane, flow(1), still).force.dot(upInBody);
-  const thrustUp = plane.propulsion.direction.dot(upInBody);
-  const thrustAlongFlight = plane.propulsion.direction.dot(flightDirection);
-
-  // Two conditions: vertically the air force plus the thrust carry the weight,
-  // horizontally the thrust cancels the drag. Each one depends on the other
-  // (a little), so we repeat until the numbers stop changing.
+  let alpha = glide.alpha;
   let speed = glide.speed;
   let neededThrust = 0;
-  for (let i = 0; i < 50; i++) {
-    const air = aerodynamics(plane, flow(speed), still).force;
+
+  // Three things depend on each other (a little), so we repeat until they settle:
+  //  1. vertically, the air force plus the thrust carry the weight -> the speed
+  //  2. horizontally, the thrust cancels the drag                    -> the thrust
+  //  3. the pitching moments cancel, the one of the thrust included
+  //     (a motor above or below the center of mass pushes the nose)    -> the angle
+  for (let iteration = 0; iteration < 100; iteration++) {
+    // In level flight the nose is at angle `alpha` above the horizon, so the
+    // world vertical axis, in the body frame, is the y axis turned by `alpha`.
+    const upInBody = new Vector3(Math.sin(alpha), Math.cos(alpha), 0);
+    const flightDirection = flowAt(alpha, 1); // the airplane moves horizontally
+    const unitAirUp = aerodynamics(plane, flowAt(alpha, 1), still).force.dot(upInBody);
+    const thrustUp = plane.propulsion.direction.dot(upInBody);
+    const thrustAlongFlight = plane.propulsion.direction.dot(flightDirection);
+
+    const air = aerodynamics(plane, flowAt(alpha, speed), still).force;
     neededThrust = -air.dot(flightDirection) / thrustAlongFlight;
     speed = Math.sqrt((airplaneWeight(plane) - neededThrust * thrustUp) / unitAirUp);
+
+    const thrustMoment =
+      new Vector3().crossVectors(plane.propulsion.position, plane.propulsion.direction).z * neededThrust;
+    let low = (-5 * Math.PI) / 180;
+    let high = (12 * Math.PI) / 180;
+    for (let i = 0; i < 50; i++) {
+      const middle = (low + high) / 2;
+      const moment = aerodynamics(plane, flowAt(middle, speed), still).torque.z + thrustMoment;
+      if (moment > 0) low = middle;
+      else high = middle;
+    }
+    alpha = (low + high) / 2;
   }
 
   // Solve r * (r - Va/V0) = T / Tstatic for the throttle r
-  const axial = flow(speed).dot(plane.propulsion.direction) / plane.propulsion.zeroThrustSpeed;
+  const axial = flowAt(alpha, speed).dot(plane.propulsion.direction) / plane.propulsion.zeroThrustSpeed;
   const throttle = (axial + Math.sqrt(axial * axial + (4 * neededThrust) / plane.propulsion.staticThrust)) / 2;
   if (!(throttle <= 1)) return undefined;
 

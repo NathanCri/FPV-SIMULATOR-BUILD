@@ -14,6 +14,9 @@ export interface Part {
   mass: number; // kg
   position: Vector3; // m, center of the part in the design frame
   size: Vector3; // m, a box around the part (x = length, y = height, z = width), to compute its inertia
+  // A label that tells the physics what this part IS, when it matters:
+  // 'motor1'..'motor4' for the quad (M1 front left, M2 front right, M3 back right, M4 back left).
+  tag?: string;
 }
 
 // The inertia tensor of a body, around a point, in the axes of the design frame:

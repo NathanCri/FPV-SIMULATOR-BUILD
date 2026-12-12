@@ -7,18 +7,19 @@ const v = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z);
 // The total is 0.6 kg, like the single number we used before.
 export function createRacingQuadParts(): Part[] {
   const arm = 0.125 * Math.SQRT1_2; // each motor is at (±arm, ±arm) from the center
-  const motor = (name: string, x: number, z: number): Part => ({
+  const motor = (name: string, tag: string, x: number, z: number): Part => ({
     name,
+    tag,
     mass: 0.04, // motor + propeller
     position: v(x * arm, 0.012, z * arm),
     size: v(0.03, 0.03, 0.03),
   });
   return [
     { name: 'carbon frame', mass: 0.11, position: v(0, 0, 0), size: v(0.25, 0.006, 0.25) },
-    motor('motor M1 (front left)', +1, -1),
-    motor('motor M2 (front right)', +1, +1),
-    motor('motor M3 (back right)', -1, +1),
-    motor('motor M4 (back left)', -1, -1),
+    motor('motor M1 (front left)', 'motor1', +1, -1),
+    motor('motor M2 (front right)', 'motor2', +1, +1),
+    motor('motor M3 (back right)', 'motor3', -1, +1),
+    motor('motor M4 (back left)', 'motor4', -1, -1),
     { name: 'battery 4S 1300 mAh', mass: 0.18, position: v(-0.005, 0.03, 0), size: v(0.075, 0.03, 0.035) },
     { name: 'flight controller + ESC', mass: 0.04, position: v(0, 0.015, 0), size: v(0.036, 0.02, 0.036) },
     { name: 'camera + video transmitter', mass: 0.045, position: v(0.07, 0.025, 0), size: v(0.03, 0.03, 0.03) },

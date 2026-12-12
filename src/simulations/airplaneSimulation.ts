@@ -4,13 +4,13 @@ import { AirplanePilot, STICK_SCALE } from '../control/airplanePilot';
 import {
   NO_CONTROLS,
   createAirplaneState,
-  createTrainerPlane,
   stepAirplane,
   trimLevelFlight,
 } from '../physics/airplane';
 import type { AirplaneState, FlightControls } from '../physics/airplane';
 import { PLANE_GROUND_CLEARANCE, applyPlaneGround } from '../physics/airplaneGround';
 import type { FlightStatus } from '../physics/airplaneGround';
+import { buildAirplane, createTrainerDesign } from '../parts/build';
 import { bodyToWorld } from '../physics/rotation';
 import { PLANE_CAMERAS } from '../render/cameras';
 import { createAirplaneModel, updateAirplaneModel } from '../render/airplaneModel';
@@ -39,7 +39,8 @@ export class AirplaneSimulation implements Simulation {
     '[M] assisted/manual   [F] start flying   [R] runway',
   ];
 
-  private readonly plane = createTrainerPlane();
+  // Mass, inertia and the positions of wings, tail and motor come from the design
+  private readonly plane = buildAirplane(createTrainerDesign());
   private readonly airplaneModel = createAirplaneModel(this.plane);
   private readonly pilot = new AirplanePilot();
   private readonly assist = new AttitudeAssist();
