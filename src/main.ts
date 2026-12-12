@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { FlightController } from './control/flightController';
+import { CameraRig } from './render/cameras';
+import { Hud } from './render/hud';
 import { createQuadModel, spinPropellers } from './render/quadModel';
 import { PHYSICS_DT } from './physics/constants';
 import { GROUND_CLEARANCE, applyGround } from './physics/ground';
 import { createRacingMotor } from './physics/motors';
 import { createRacingQuad, withAirDrag } from './physics/quadcopter';
 import { createVehicle, stepVehicle, type Vehicle } from './physics/vehicle';
+import { flightData } from './telemetry/flightData';
+import { TelemetryRecorder } from './telemetry/recorder';
 import {
   kgToLb,
   metersToFeet,
@@ -27,6 +31,19 @@ function newVehicle(): Vehicle {
 
 let vehicle = newVehicle();
 let paused = false;
+let simTime = 0; // s of simulated time since the last reset
+const cameraRig = new CameraRig();
+const recorder = new TelemetryRecorder();
+
+// Saves the recorded telemetry as a CSV file (opens in Excel or Python)
+function downloadCsv() {
+  const blob = new Blob([recorder.toCsv()], { type: 'text/csv' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'telemetry.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
 
 // ---- Keyboard ----
 const pressed = new Set<string>();
@@ -42,6 +59,14 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyR') {
     vehicle = newVehicle();
     flight.reset();
+    simTime = 0;
+    recorder.clear();
+  } else if (event.code === 'KeyC') {
+    cameraRig.nextMode();
+  } else if (event.code === 'KeyH') {
+    hud.toggle();
+  } else if (event.code === 'KeyE') {
+    downloadCsv();
   } else if (event.code === 'Space') {
     paused = !paused;
   } else {
@@ -123,29 +148,7 @@ function sign(value: number, decimals = 1): string {
   return (value >= 0 ? '+' : '') + value.toFixed(decimals);
 }
 
-// ---- Camera that follows the quad from behind (heading only, no roll) ----
-const BODY_X = new THREE.Vector3(1, 0, 0);
-const BODY_Y = new THREE.Vector3(0, 1, 0);
-const BODY_Z = new THREE.Vector3(0, 0, 1);
-const cameraTarget = new THREE.Vector3();
-const cameraPosition = new THREE.Vector3(-1.5, 1, 0);
-
-function updateCamera(dt: number) {
-  const { position, orientation } = vehicle.state;
-  const nose = BODY_X.clone().applyQuaternion(orientation);
-  const heading = Math.atan2(-nose.z, nose.x);
-
-  // 1.4 m behind and 0.5 m above the quad, following only its heading
-  const behind = new THREE.Vector3(-1.4, 0.5, 0).applyAxisAngle(BODY_Y, heading);
-  const wanted = position.clone().add(behind);
-  wanted.y = Math.max(wanted.y, 0.15);
-
-  const blend = 1 - Math.exp(-dt * 5);
-  cameraPosition.lerp(wanted, blend);
-  cameraTarget.lerp(position, blend);
-  camera.position.copy(cameraPosition);
-  camera.lookAt(cameraTarget);
-}
+const hud = new Hud();
 
 // ---- Main loop: fixed physics step with an accumulator ----
 let accumulator = 0;
@@ -161,38 +164,48 @@ function frame(now: number) {
       const targets = flight.update(vehicle, pressed, PHYSICS_DT);
       const next = stepVehicle(params, motor, vehicle, targets, PHYSICS_DT);
       vehicle = { ...next, state: applyGround(next.state, PHYSICS_DT) };
+      simTime += PHYSICS_DT;
+      recorder.record(simTime, flightData(vehicle.state, vehicle.motorSpeeds, motor.maxSpeed));
       accumulator -= PHYSICS_DT;
     }
     spinPropellers(quadModel, vehicle.motorSpeeds, elapsed);
   }
 
-  const { position, velocity, orientation } = vehicle.state;
+  const { position, orientation } = vehicle.state;
   quadModel.group.position.copy(position);
   quadModel.group.quaternion.copy(orientation);
-  updateCamera(elapsed);
+
+  // Camera: chase, FPV or fixed (switch with C). The quad is hidden in FPV.
+  const pose = cameraRig.update(vehicle.state, elapsed);
+  camera.position.copy(pose.position);
+  camera.quaternion.copy(pose.orientation);
+  if (camera.fov !== pose.fov) {
+    camera.fov = pose.fov;
+    camera.updateProjectionMatrix();
+  }
+  quadModel.group.visible = cameraRig.mode !== 'fpv';
 
   // Values for the screen (conversions only happen here)
-  const nose = BODY_X.clone().applyQuaternion(orientation);
-  const right = BODY_Z.clone().applyQuaternion(orientation);
-  const heading = Math.atan2(-nose.z, nose.x);
-  const pitch = Math.asin(Math.min(1, Math.max(-1, nose.y)));
-  const roll = Math.asin(Math.min(1, Math.max(-1, -right.y)));
-  const altitude = position.y - GROUND_CLEARANCE;
-  const speed = velocity.length();
+  const data = flightData(vehicle.state, vehicle.motorSpeeds, motor.maxSpeed);
   const motorPercent = vehicle.motorSpeeds
     .map((value, i) => `M${i + 1} ${Math.round((100 * value) / motor.maxSpeed)}%`)
     .join('  ');
 
   overlay.textContent =
     `FPV Simulator - quadcopter, angle mode${paused ? '  (PAUSED)' : ''}\n` +
+    `Camera:   ${cameraRig.mode}\n` +
     `Mass:     ${params.mass.toFixed(3)} kg (${kgToLb(params.mass).toFixed(3)} lb)\n` +
-    `Altitude: ${altitude.toFixed(2)} m (${metersToFeet(altitude).toFixed(1)} ft)\n` +
-    `Speed:    ${speed.toFixed(1)} m/s (${msToKmh(speed).toFixed(1)} km/h, ${msToMph(speed).toFixed(1)} mph)\n` +
-    `Roll ${sign(radToDeg(roll))}°  Pitch ${sign(radToDeg(pitch))}°  Heading ${sign(radToDeg(heading), 0)}°\n` +
-    `Motors:   ${motorPercent}\n\n` +
+    `Altitude: ${data.altitude.toFixed(2)} m (${metersToFeet(data.altitude).toFixed(1)} ft)\n` +
+    `Speed:    ${data.speed.toFixed(1)} m/s (${msToKmh(data.speed).toFixed(1)} km/h, ${msToMph(data.speed).toFixed(1)} mph)\n` +
+    `Climb:    ${sign(data.climbRate)} m/s\n` +
+    `Roll ${sign(radToDeg(data.roll))}°  Pitch ${sign(radToDeg(data.pitch))}°  Heading ${sign(radToDeg(data.heading), 0)}°\n` +
+    `Motors:   ${motorPercent}\n` +
+    `Time:     ${simTime.toFixed(1)} s\n\n` +
     '[W/S] climb/descend   [A/D] turn left/right\n' +
     '[Arrows] fly forward/back, bank left/right\n' +
-    '[R] reset   [Space] pause';
+    '[C] camera  [H] hud  [E] export CSV  [R] reset  [Space] pause';
+
+  hud.draw(data, recorder);
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

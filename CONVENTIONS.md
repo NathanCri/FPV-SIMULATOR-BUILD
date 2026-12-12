@@ -93,4 +93,12 @@
 - Air drag: F = −(c1 + c2·|v|)·v. The base racing quad has no drag (so the physics tests stay exact); withAirDrag() adds c1 = 0.6 N·s/m and c2 = 0.02 N·s²/m² for flying.
 - Ground: the body center rests at 0.03 m. The quad cannot go below it, vertical speed is zeroed and horizontal speed dies out with a 0.15 s time constant.
 - Units for display only: 1 kg = 2.20462 lb, 1 m = 3.28084 ft, 1 m/s = 3.6 km/h = 2.23694 mph.
-- Code: src/control/pilot.ts, src/control/flightController.ts, src/physics/ground.ts, src/units.ts, src/render/quadModel.ts, src/main.ts.
+- Code: src/control/pilot.ts, src/control/flightController.ts, src/physics/ground.ts, src/units.ts, src/render/quadModel.ts, src/main.ts.npm test -- --run
+
+## Cameras, HUD and telemetry
+
+- Cameras live in `src/render/cameras.ts`. Each mode (chase, fpv, fixed) has a target pose computed from the quad state; `CameraRig` smooths the movement. The FPV camera is rigid (no smoothing).
+- Flight data (altitude, speed, roll, pitch, heading) is computed in ONE place: `src/telemetry/flightData.ts`, always in SI units and radians. Conversions happen only when drawing.
+- Roll is positive with the right side down. Pitch is positive with the nose up. Heading is positive when turning left, seen from above.
+- Telemetry is recorded at 20 Hz (not at every physics step) and keeps the last 60 s. CSV angles are in degrees.
+- The HUD is drawing only: it must never change the simulation.
