@@ -14,7 +14,7 @@ The loader (`schema.ts`) checks the file and lists every problem it finds, with 
 
 Both types: `formatVersion` (1), `type` (`"quad"` or `"airplane"`), `name`, `parts`.
 
-A part: `name`, `mass`, `positionM`, `sizeM` (a box around the part, used for its inertia), and an optional `tag`.
+A part: `name`, `mass`, `positionM`, `sizeM` (a box around the part, used for its inertia), and an optional `tag` (a unique name the editor and the physics use to find the part: `motor1`..`motor4`, `wing`, `tail`, `fin`, `motor`, `battery`).
 
 **Quad** (`type: "quad"`)
 - 4 parts with the tags `motor1` (front left), `motor2` (front right), `motor3` (back right), `motor4` (back left).
@@ -23,8 +23,9 @@ A part: `name`, `mass`, `positionM`, `sizeM` (a box around the part, used for it
 
 **Airplane** (`type: "airplane"`)
 - `surfaces`: a list of `name`, `orientation` (`"horizontal"` or `"vertical"`), `positionM`, `areaM2`, `spanM`, `aspectRatio` (of the whole wing), `incidenceDeg`, `dihedralDeg` (optional, horizontal surfaces on one side only), and an optional `control` = `{ "channel": "elevator" | "aileron" | "rudder", "effectDeg": number }`.
+- `attachedTo` (optional, on a surface or on `propulsion`): the tag of the part it is fixed to. The editor moves it together with that part (move the `wing` part and both wing halves follow). The tag must exist.
 - `fuselageDragAreaM2`.
-- `propulsion`: `positionM`, `staticThrustN`, `zeroThrustSpeedMs`.
+- `propulsion`: `positionM`, `staticThrustN`, `zeroThrustSpeedMs`, optional `attachedTo`.
 
 ## Adding a drone
 

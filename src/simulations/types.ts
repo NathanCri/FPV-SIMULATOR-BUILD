@@ -1,4 +1,5 @@
 import type { Group } from 'three';
+import type { Drone } from '../drones/schema';
 import type { CameraConfig } from '../render/cameras';
 import type { QuadState } from '../physics/quadcopter';
 
@@ -13,6 +14,7 @@ export interface Simulation {
   readonly hasRunway: boolean;
   readonly controlKeys: readonly string[]; // keys the browser must not use (scroll, etc.)
   readonly help: readonly string[]; // lines shown at the bottom of the text panel
+  readonly drone: Drone; // the design this vehicle was built from (the editor starts from it)
   readonly partLines: readonly string[]; // the table of parts (kg and lb), shown with [P]
   readonly state: QuadState; // position, velocity, orientation, omega (the same for both)
   readonly motorSpeeds: readonly number[]; // for the telemetry (any unit)

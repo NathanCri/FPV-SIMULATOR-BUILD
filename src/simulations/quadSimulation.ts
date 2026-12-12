@@ -4,14 +4,16 @@ import { createRacingMotor } from '../physics/motors';
 import { createVehicle, stepVehicle } from '../physics/vehicle';
 import { loadRacingQuad } from '../drones/library';
 import { droneReport } from '../drones/report';
+import type { QuadDrone } from '../drones/schema';
 import { quadParamsFromDrone } from '../parts/build';
+import type { QuadParams } from '../physics/quadcopter';
 import type { Vehicle } from '../physics/vehicle';
 import { QUAD_CAMERAS } from '../render/cameras';
 import { createQuadModel, spinPropellers } from '../render/quadModel';
 import type { Simulation } from './types';
 
 export class QuadSimulation implements Simulation {
-  readonly title = 'quadcopter, angle mode';
+  readonly title: string;
   readonly cameras = QUAD_CAMERAS;
   readonly groundOffset = GROUND_CLEARANCE;
   readonly hasRunway = false;
@@ -24,15 +26,24 @@ export class QuadSimulation implements Simulation {
     '[Arrows] fly forward/back, bank left/right',
   ];
 
-  // The drone is the file src/drones/racing-quad.json: mass, inertia and motor
-  // positions come from its parts
-  private readonly drone = loadRacingQuad();
-  readonly partLines = droneReport(this.drone);
-  private readonly params = quadParamsFromDrone(this.drone);
+  // The drone (by default the file src/drones/racing-quad.json, or one made in
+  // the editor): mass, inertia and motor positions come from its parts
+  readonly drone: QuadDrone;
+  readonly partLines: readonly string[];
+  private readonly params: QuadParams;
   private readonly motor = createRacingMotor();
-  private readonly flight = new FlightController(this.params);
-  private readonly quadModel = createQuadModel(this.params);
+  private readonly flight: FlightController;
+  private readonly quadModel: ReturnType<typeof createQuadModel>;
   private vehicle: Vehicle = this.newVehicle();
+
+  constructor(drone: QuadDrone = loadRacingQuad()) {
+    this.drone = drone;
+    this.title = `quadcopter: ${drone.name}, angle mode`;
+    this.partLines = droneReport(drone);
+    this.params = quadParamsFromDrone(drone);
+    this.flight = new FlightController(this.params);
+    this.quadModel = createQuadModel(this.params);
+  }
 
   get model() {
     return this.quadModel.group;

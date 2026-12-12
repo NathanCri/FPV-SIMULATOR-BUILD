@@ -194,3 +194,16 @@ The base createRacingQuad() has no drag (so the physics tests stay exact). The s
 - To add a drone: copy a file, change it, and add a `load...` function in `library.ts`.
 - The table of parts (key P) shows each part in kg and lb, the percentage of the total, the CG and, for airplanes, the static margin.
 - Code: src/drones/schema.ts, src/drones/library.ts, src/drones/report.ts, src/parts/report.ts. Tests: tests/droneFile.test.ts.
+
+## Drone editor (core)
+
+- Edit operations live in `src/editor/edit.ts`. They never change the drone you give them: they return a new one. An invalid result throws an `EditError` with a message that can be shown on the screen.
+- A part and the things fixed to it move together. A surface or the motor has `attachedTo` = the tag of its part (`wing`, `tail`, `fin`, `motor`). Moving the `wing` part moves both wing halves.
+- Surface size: aspect ratio = span / chord. Resizing a surface also resizes its part box and, by default, scales its mass with the area.
+- The live numbers (`src/editor/analysis.ts`) come from the same functions as the simulation: static margin, glide, level flight, stall speed, hover power. Findings are `warning` (it flies, but badly) or `error` (it will not fly).
+- Code: src/editor/edit.ts, src/editor/analysis.ts. Tests: tests/editor.test.ts, tests/analysis.test.ts.
+
+- The editor screen is `src/editor/editorPanel.ts` (key B). It only draws and reads fields: every change goes through `EditorState` (`src/editor/editorState.ts`) and the functions of edit.ts, which validate it. `EditorState` has no screen in it, so it is tested.
+- Lengths are shown in cm and masses in kg or lb (both are always visible); the drone itself always keeps SI units.
+- "Fly this design" builds a new simulation with `createSimulation(drone)` (src/simulations/factory.ts) and replaces the vehicle of the same type. The simulation keeps its `drone`, so the editor starts from what is flying.
+- While the editor is open the simulation is paused and the vehicle keys are ignored.

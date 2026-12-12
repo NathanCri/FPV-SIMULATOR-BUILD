@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { PHYSICS_DT } from './physics/constants';
 import { CameraRig } from './render/cameras';
 import { Hud } from './render/hud';
+import { EditorPanel } from './editor/editorPanel';
 import { AirplaneSimulation } from './simulations/airplaneSimulation';
+import { createSimulation } from './simulations/factory';
 import { QuadSimulation } from './simulations/quadSimulation';
 import type { Simulation } from './simulations/types';
 import { flightData } from './telemetry/flightData';
@@ -128,11 +130,42 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// ---- Drone editor: [B] ----
+// "Fly this design" builds a new simulation from the edited drone and puts it in
+// the place of the vehicle of the same type.
+const editor = new EditorPanel(sim.drone, {
+  onFly(drone) {
+    const index = simulations.findIndex((s) => s.drone.type === drone.type);
+    simulations[index] = createSimulation(drone);
+    editor.close();
+    selectVehicle(index);
+  },
+  onClose() {
+    pressed.clear();
+  },
+});
+
 // ---- Keyboard ----
 const pressed = new Set<string>();
 const CONTROL_KEYS = new Set(simulations.flatMap((s) => [...s.controlKeys]));
 
+// While the editor is open the keys are for typing in it, not for flying
+function typingInAField(event: KeyboardEvent): boolean {
+  const target = event.target;
+  return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
+}
+
 window.addEventListener('keydown', (event) => {
+  if (typingInAField(event)) return;
+  if (event.code === 'KeyB') {
+    if (editor.isOpen) editor.close();
+    else editor.open(sim.drone);
+    return;
+  }
+  if (editor.isOpen) {
+    if (event.code === 'Escape') editor.close();
+    return; // the vehicle does not move while you edit it
+  }
   if (CONTROL_KEYS.has(event.code) || event.code === 'Space') {
     event.preventDefault(); // stops the arrows and space from scrolling the page
   }
@@ -160,7 +193,9 @@ window.addEventListener('keydown', (event) => {
     pressed.add(event.code);
   }
 });
-window.addEventListener('keyup', (event) => pressed.delete(event.code));
+window.addEventListener('keyup', (event) => {
+  if (!typingInAField(event)) pressed.delete(event.code);
+});
 window.addEventListener('blur', () => pressed.clear());
 
 // ---- On-screen text ----
@@ -195,7 +230,7 @@ function frame(now: number) {
   const elapsed = Math.min((now - lastTime) / 1000, 0.1);
   lastTime = now;
 
-  if (!paused) {
+  if (!paused && !editor.isOpen) {
     accumulator += elapsed;
     while (accumulator >= PHYSICS_DT) {
       sim.step(pressed, PHYSICS_DT);
@@ -235,7 +270,7 @@ function frame(now: number) {
     sim.infoLines().join('\n') +
     `\nTime:     ${simTime.toFixed(1)} s\n\n` +
     sim.help.join('\n') +
-    '\n[C] camera  [H] hud  [P] parts  [E] export CSV  [R] reset  [Space] pause  [V] vehicle';
+    '\n[C] camera  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle';
 
   if (partsPanel.style.display !== 'none') partsPanel.textContent = sim.partLines.join('\n');
 

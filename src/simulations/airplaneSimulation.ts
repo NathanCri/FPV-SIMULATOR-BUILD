@@ -7,12 +7,13 @@ import {
   stepAirplane,
   trimLevelFlight,
 } from '../physics/airplane';
-import type { AirplaneState, FlightControls } from '../physics/airplane';
+import type { AirplaneParams, AirplaneState, FlightControls } from '../physics/airplane';
 import { PLANE_GROUND_CLEARANCE, applyPlaneGround } from '../physics/airplaneGround';
 import type { FlightStatus } from '../physics/airplaneGround';
-import { loadTrainerPlane } from '../drones/library';
+import type { AirplaneDrone } from '../drones/schema';
 import { droneReport } from '../drones/report';
 import { airplaneParamsFromDrone } from '../parts/build';
+import { loadTrainerPlane } from '../drones/library';
 import { bodyToWorld } from '../physics/rotation';
 import { PLANE_CAMERAS } from '../render/cameras';
 import { createAirplaneModel, updateAirplaneModel } from '../render/airplaneModel';
@@ -27,7 +28,7 @@ const STATUS_TEXT: Record<FlightStatus, string> = {
 };
 
 export class AirplaneSimulation implements Simulation {
-  readonly title = 'airplane (trainer)';
+  readonly title: string;
   readonly cameras = PLANE_CAMERAS;
   readonly groundOffset = PLANE_GROUND_CLEARANCE;
   readonly hasRunway = true;
@@ -41,12 +42,12 @@ export class AirplaneSimulation implements Simulation {
     '[M] assisted/manual   [F] start flying   [R] runway',
   ];
 
-  // The drone is the file src/drones/trainer-plane.json: mass, inertia and the
-  // positions of wings, tail and motor come from it
-  private readonly drone = loadTrainerPlane();
-  readonly partLines = droneReport(this.drone);
-  private readonly plane = airplaneParamsFromDrone(this.drone);
-  private readonly airplaneModel = createAirplaneModel(this.plane);
+  // The drone (by default the file src/drones/trainer-plane.json, or one made in
+  // the editor): mass, inertia and the positions of wings, tail and motor come from it
+  readonly drone: AirplaneDrone;
+  readonly partLines: readonly string[];
+  private readonly plane: AirplaneParams;
+  private readonly airplaneModel: ReturnType<typeof createAirplaneModel>;
   private readonly pilot = new AirplanePilot();
   private readonly assist = new AttitudeAssist();
   private protecting = false;
@@ -56,6 +57,14 @@ export class AirplaneSimulation implements Simulation {
   private airplane: AirplaneState = this.onRunway();
   private status: FlightStatus = 'landed';
   private controls: FlightControls = { ...NO_CONTROLS };
+
+  constructor(drone: AirplaneDrone = loadTrainerPlane()) {
+    this.drone = drone;
+    this.title = `airplane: ${drone.name}`;
+    this.partLines = droneReport(drone);
+    this.plane = airplaneParamsFromDrone(drone);
+    this.airplaneModel = createAirplaneModel(this.plane);
+  }
 
   get model() {
     return this.airplaneModel.group;

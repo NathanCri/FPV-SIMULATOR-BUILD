@@ -28,6 +28,9 @@ export interface SurfaceSpec {
   aspectRatio: number; // of the WHOLE wing this surface belongs to (span² / area)
   incidenceDeg: number; // + = front edge up
   dihedralDeg: number; // horizontal only: the tip is higher than the root (needs z != 0)
+  // Tag of the part this surface is fixed to (the wing part for the wing halves).
+  // The editor moves the surface together with that part.
+  attachedTo?: string;
   control?: { channel: ControlChannel; effectDeg: number };
 }
 
@@ -35,6 +38,7 @@ export interface PropulsionSpec {
   position: Vector3; // m, design frame
   staticThrust: number; // N at full throttle, plane stopped
   zeroThrustSpeed: number; // m/s, airspeed where the thrust is 0 at full throttle
+  attachedTo?: string; // tag of the part this motor is fixed to (it moves with it)
 }
 
 export interface QuadDrone {
@@ -208,7 +212,7 @@ function readSurface(value: unknown, path: string, problems: string[]): SurfaceS
   const raw = readObject(value, path, problems);
   checkKeys(
     raw,
-    ['name', 'orientation', 'positionM', 'areaM2', 'spanM', 'aspectRatio', 'incidenceDeg', 'dihedralDeg', 'control'],
+    ['name', 'orientation', 'positionM', 'areaM2', 'spanM', 'aspectRatio', 'incidenceDeg', 'dihedralDeg', 'attachedTo', 'control'],
     path,
     problems,
   );
@@ -226,6 +230,7 @@ function readSurface(value: unknown, path: string, problems: string[]): SurfaceS
     incidenceDeg: readNumber(raw, 'incidenceDeg', path, problems, { min: -30, max: 30, fallback: 0 }),
     dihedralDeg: readNumber(raw, 'dihedralDeg', path, problems, { min: -45, max: 45, fallback: 0 }),
   };
+  if (raw.attachedTo !== undefined) surface.attachedTo = readString(raw, 'attachedTo', path, problems);
   if (surface.dihedralDeg !== 0) {
     if (orientation === 'vertical') {
       problems.push(`${join(path, 'dihedralDeg')}: only horizontal surfaces can have dihedral`);
@@ -278,18 +283,29 @@ function readAirplane(root: Json, name: string, parts: Part[], problems: string[
     surfaces = rawSurfaces.map((item, index) => readSurface(item, `surfaces[${index}]`, problems));
   }
   const raw = readObject(root.propulsion, 'propulsion', problems);
-  checkKeys(raw, ['positionM', 'staticThrustN', 'zeroThrustSpeedMs'], 'propulsion', problems);
+  checkKeys(raw, ['positionM', 'staticThrustN', 'zeroThrustSpeedMs', 'attachedTo'], 'propulsion', problems);
+  const propulsion: PropulsionSpec = {
+    position: readVector(raw, 'positionM', 'propulsion', problems),
+    staticThrust: readNumber(raw, 'staticThrustN', 'propulsion', problems, { min: 0, minExclusive: true, fallback: 1 }),
+    zeroThrustSpeed: readNumber(raw, 'zeroThrustSpeedMs', 'propulsion', problems, { min: 0, minExclusive: true, fallback: 1 }),
+  };
+  if (raw.attachedTo !== undefined) propulsion.attachedTo = readString(raw, 'attachedTo', 'propulsion', problems);
+  const tags = new Set(parts.map((part) => part.tag));
+  surfaces.forEach((surface, index) => {
+    if (surface.attachedTo !== undefined && !tags.has(surface.attachedTo)) {
+      problems.push(`surfaces[${index}].attachedTo: there is no part with the tag "${surface.attachedTo}"`);
+    }
+  });
+  if (propulsion.attachedTo !== undefined && !tags.has(propulsion.attachedTo)) {
+    problems.push(`propulsion.attachedTo: there is no part with the tag "${propulsion.attachedTo}"`);
+  }
   return {
     type: 'airplane',
     name,
     parts,
     surfaces,
     fuselageDragArea: readNumber(root, 'fuselageDragAreaM2', '', problems, { min: 0 }),
-    propulsion: {
-      position: readVector(raw, 'positionM', 'propulsion', problems),
-      staticThrust: readNumber(raw, 'staticThrustN', 'propulsion', problems, { min: 0, minExclusive: true, fallback: 1 }),
-      zeroThrustSpeed: readNumber(raw, 'zeroThrustSpeedMs', 'propulsion', problems, { min: 0, minExclusive: true, fallback: 1 }),
-    },
+    propulsion,
   };
 }
 
@@ -355,6 +371,7 @@ function surfaceToJson(surface: SurfaceSpec): Json {
     incidenceDeg: round(surface.incidenceDeg),
   };
   if (surface.orientation === 'horizontal') json.dihedralDeg = round(surface.dihedralDeg);
+  if (surface.attachedTo !== undefined) json.attachedTo = surface.attachedTo;
   if (surface.control) {
     json.control = { channel: surface.control.channel, effectDeg: round(surface.control.effectDeg) };
   }
@@ -381,6 +398,7 @@ export function droneToObject(drone: Drone): Json {
       positionM: vectorToList(drone.propulsion.position),
       staticThrustN: round(drone.propulsion.staticThrust),
       zeroThrustSpeedMs: round(drone.propulsion.zeroThrustSpeed),
+      ...(drone.propulsion.attachedTo !== undefined ? { attachedTo: drone.propulsion.attachedTo } : {}),
     },
   };
 }
@@ -414,4 +432,16 @@ function format(value: unknown, indent: string): string {
 
 export function droneToJson(drone: Drone): string {
   return `${format(droneToObject(drone), '')}\n`;
+}
+
+// The problems of a drone that is already in memory (for example after an edit).
+// Empty list = valid. It uses the same checks as reading a file.
+export function droneProblems(drone: Drone): string[] {
+  try {
+    parseDrone(droneToObject(drone));
+    return [];
+  } catch (error) {
+    if (error instanceof DroneFileError) return error.problems;
+    throw error;
+  }
 }

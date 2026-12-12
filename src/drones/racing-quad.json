@@ -39,6 +39,7 @@
     },
     {
       "name": "battery 4S 1300 mAh",
+      "tag": "battery",
       "mass": { "kg": 0.18 },
       "positionM": [-0.005, 0.03, 0],
       "sizeM": [0.075, 0.03, 0.035]

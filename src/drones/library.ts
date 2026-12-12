@@ -22,3 +22,8 @@ export function loadTrainerPlane(): AirplaneDrone {
 export function loadStandardDrones(): Drone[] {
   return [loadRacingQuad(), loadTrainerPlane()];
 }
+
+// The standard drone of each type (for the "back to standard" button of the editor).
+export function loadStandardDrone(type: Drone['type']): Drone {
+  return type === 'quad' ? loadRacingQuad() : loadTrainerPlane();
+}

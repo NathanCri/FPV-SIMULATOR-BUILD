@@ -5,6 +5,7 @@
   "parts": [
     {
       "name": "wing (foam, 1.2 m)",
+      "tag": "wing",
       "mass": { "kg": 0.25 },
       "positionM": [-0.02, 0, 0],
       "sizeM": [0.2, 0.015, 1.2]
@@ -17,24 +18,28 @@
     },
     {
       "name": "horizontal tail",
+      "tag": "tail",
       "mass": { "kg": 0.03 },
       "positionM": [-0.6, 0, 0],
       "sizeM": [0.1, 0.005, 0.4]
     },
     {
       "name": "vertical fin",
+      "tag": "fin",
       "mass": { "kg": 0.02 },
       "positionM": [-0.6, 0.06, 0],
       "sizeM": [0.1, 0.2, 0.005]
     },
     {
       "name": "motor + propeller",
+      "tag": "motor",
       "mass": { "kg": 0.12 },
       "positionM": [0.4, 0, 0],
       "sizeM": [0.08, 0.04, 0.04]
     },
     {
       "name": "battery 3S 2200 mAh",
+      "tag": "battery",
       "mass": { "kg": 0.19 },
       "positionM": [0, -0.02, 0],
       "sizeM": [0.1, 0.03, 0.035]
@@ -74,6 +79,7 @@
       "aspectRatio": 6,
       "incidenceDeg": 3,
       "dihedralDeg": 3,
+      "attachedTo": "wing",
       "control": { "channel": "aileron", "effectDeg": 4 }
     },
     {
@@ -85,6 +91,7 @@
       "aspectRatio": 6,
       "incidenceDeg": 3,
       "dihedralDeg": 3,
+      "attachedTo": "wing",
       "control": { "channel": "aileron", "effectDeg": -4 }
     },
     {
@@ -96,6 +103,7 @@
       "aspectRatio": 4,
       "incidenceDeg": -4,
       "dihedralDeg": 0,
+      "attachedTo": "tail",
       "control": { "channel": "elevator", "effectDeg": -6 }
     },
     {
@@ -106,6 +114,7 @@
       "spanM": 0.2,
       "aspectRatio": 2,
       "incidenceDeg": 0,
+      "attachedTo": "fin",
       "control": { "channel": "rudder", "effectDeg": -15 }
     }
   ],
@@ -113,6 +122,7 @@
   "propulsion": {
     "positionM": [0.4, 0, 0],
     "staticThrustN": 10,
-    "zeroThrustSpeedMs": 25
+    "zeroThrustSpeedMs": 25,
+    "attachedTo": "motor"
   }
 }
