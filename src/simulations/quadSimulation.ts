@@ -3,7 +3,7 @@ import { GRAVITY } from '../physics/constants';
 import { FlightController } from '../control/flightController';
 import { GROUND_CLEARANCE, applyGround } from '../physics/ground';
 import { rotorGroundGains } from '../physics/groundEffect';
-import { Battery, propellerPower } from '../physics/battery';
+import { BATTERY_ENABLED, Battery, propellerPower } from '../physics/battery';
 import type { BatteryReading } from '../physics/battery';
 import { createRacingMotor } from '../physics/motors';
 import { FlightStats, formatTime } from '../telemetry/flightStats';
@@ -45,6 +45,7 @@ export class QuadSimulation implements Simulation {
   private air = new Vector3(); // m/s, the speed of the air now
   private time = 0; // s, since the last reset (the gusts depend on it)
   private impact = 0; // m/s, hardest landing since takeImpact()
+  batteryEnabled = BATTERY_ENABLED; // false: the motors never run out of power and no battery is shown
   private readonly battery = new Battery();
   private readonly stats = new FlightStats();
   private batteryReading: BatteryReading = this.battery.reading();
@@ -118,8 +119,8 @@ export class QuadSimulation implements Simulation {
   get maxMotorSpeed() {
     return this.motor.maxSpeed;
   }
-  get batteryNow(): BatteryReading {
-    return this.batteryReading;
+  get batteryNow(): BatteryReading | undefined {
+    return this.batteryEnabled ? this.batteryReading : undefined;
   }
   // g: the thrust of the motors compared to the weight (1 = hover)
   get thrustG(): number {
@@ -170,17 +171,17 @@ export class QuadSimulation implements Simulation {
     this.time += dt;
     this.air = this.wind.at(this.time, this.vehicle.state.position.y);
     // The battery decides how fast the motors can go (it sags and it runs out)
-    const limit = this.battery.speedLimit(this.fullPower);
+    const limit = this.batteryEnabled ? this.battery.speedLimit(this.fullPower) : 1;
     const motor = { ...this.motor, maxSpeed: this.motor.maxSpeed * limit };
     const next = stepVehicle(this.params, motor, this.vehicle, targets, dt, this.air);
-    this.batteryReading = this.battery.step(propellerPower(this.params.torqueCoeff, next.motorSpeeds), dt);
+    if (this.batteryEnabled) this.batteryReading = this.battery.step(propellerPower(this.params.torqueCoeff, next.motorSpeeds), dt);
     this.thrust = next.motorSpeeds.reduce((sum, speed) => sum + this.params.thrustCoeff * speed * speed, 0);
     // The speed it hits the ground with (the ground stops the fall at once)
     if (next.state.position.y <= GROUND_CLEARANCE && next.state.velocity.y < 0) {
       this.impact = Math.max(this.impact, -next.state.velocity.y);
     }
     this.vehicle = { ...next, state: applyGround(next.state, dt) };
-    this.stats.update(this.vehicle.state, this.vehicle.state.position.y - GROUND_CLEARANCE, this.thrustG, dt, this.batteryReading);
+    this.stats.update(this.vehicle.state, this.vehicle.state.position.y - GROUND_CLEARANCE, this.thrustG, dt, this.batteryNow);
   }
 
   updateModel(dt: number) {
@@ -201,11 +202,13 @@ export class QuadSimulation implements Simulation {
       lines.push(`Rates:    ${turn.name}, max ${Math.round((turn.pitch.max * 180) / Math.PI)} °/s`);
       lines.push(`Camera aim: ${this.cameraAimLine()}`);
     }
-    const battery = this.batteryReading;
-    lines.push(`Battery:  ${battery.voltage.toFixed(1)} V (${battery.cellVoltage.toFixed(2)} V/cell)  ${battery.current.toFixed(0)} A  ${Math.round(100 * battery.charge)}%${battery.critical ? '  EMPTY: LAND' : battery.low ? '  LOW: LAND' : ''}`);
+    const battery = this.batteryNow;
+    if (battery) {
+      lines.push(`Battery:  ${battery.voltage.toFixed(1)} V (${battery.cellVoltage.toFixed(2)} V/cell)  ${battery.current.toFixed(0)} A  ${Math.round(100 * battery.charge)}%${battery.critical ? '  EMPTY: LAND' : battery.low ? '  LOW: LAND' : ''}`);
+    }
     const stats = this.stats;
-    lines.push(`Thrust:   ${this.thrustG.toFixed(2)} g   used ${Math.round(battery.drawnMah)} mAh`);
-    lines.push(`Flight:   ${formatTime(stats.airTime)} in the air, ${Math.round(stats.distance)} m, top ${Math.round(stats.maxSpeed * 3.6)} km/h, max alt ${stats.maxAltitude.toFixed(0)} m, peak ${Math.round(stats.maxCurrent)} A`);
+    lines.push(`Thrust:   ${this.thrustG.toFixed(2)} g${battery ? `   used ${Math.round(battery.drawnMah)} mAh` : ''}`);
+    lines.push(`Flight:   ${formatTime(stats.airTime)} in the air, ${Math.round(stats.distance)} m, top ${Math.round(stats.maxSpeed * 3.6)} km/h, max alt ${stats.maxAltitude.toFixed(0)} m${battery ? `, peak ${Math.round(stats.maxCurrent)} A` : ''}`);
     const gains = rotorGroundGains(this.params, this.vehicle.state.position, this.vehicle.state.orientation, this.vehicle.state.velocity, this.air);
     const extra = (100 * (gains.reduce((sum, gain) => sum + gain, 0) / gains.length - 1));
     if (extra >= 0.5) lines.push(`Ground effect: +${extra.toFixed(0)}% thrust`);

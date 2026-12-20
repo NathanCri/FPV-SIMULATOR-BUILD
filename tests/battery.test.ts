@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import {
+  BATTERY_ENABLED,
   Battery,
   CRITICAL_CELL_VOLTAGE,
   LOW_CELL_VOLTAGE,
@@ -170,25 +171,31 @@ describe('battery: how fast the motors can go', () => {
 });
 
 describe('battery in the quad simulation', () => {
+  // The battery is off by default (BATTERY_ENABLED): these tests turn it on
+  const newSim = () => {
+    const sim = new QuadSimulation();
+    sim.batteryEnabled = true;
+    return sim;
+  };
   function run(sim: QuadSimulation, keys: string[], seconds: number) {
     const pressed = new Set(keys);
     for (let i = 0; i < Math.round(seconds / PHYSICS_DT); i++) sim.step(pressed, PHYSICS_DT);
   }
 
   it('on the ground with the motors stopped only the electronics draw current', () => {
-    const sim = new QuadSimulation();
+    const sim = newSim();
     sim.handleKey('KeyM'); // acro: motors stopped
     run(sim, [], 1);
-    expect(sim.batteryNow.current).toBeLessThan(1);
-    expect(sim.batteryNow.charge).toBeGreaterThan(0.999);
+    expect(sim.batteryNow!.current).toBeLessThan(1);
+    expect(sim.batteryNow!.charge).toBeGreaterThan(0.999);
   });
 
   it('flying uses the battery and the panel shows it', () => {
-    const sim = new QuadSimulation();
+    const sim = newSim();
     run(sim, ['KeyW'], 4);
     run(sim, [], 4);
-    expect(sim.batteryNow.drawnMah).toBeGreaterThan(5);
-    expect(sim.batteryNow.current).toBeGreaterThan(3);
+    expect(sim.batteryNow!.drawnMah).toBeGreaterThan(5);
+    expect(sim.batteryNow!.current).toBeGreaterThan(3);
     const panel = sim.infoLines().join('\n');
     expect(panel).toMatch(/Battery: +1[0-6]\.\d V/);
     expect(panel).toMatch(/Thrust: +\d\.\d\d g/);
@@ -196,7 +203,7 @@ describe('battery in the quad simulation', () => {
   });
 
   it('thrust is 1 g in a hover', () => {
-    const sim = new QuadSimulation();
+    const sim = newSim();
     run(sim, ['KeyW'], 3);
     run(sim, ['KeyS'], 1.2);
     run(sim, [], 3);
@@ -204,18 +211,18 @@ describe('battery in the quad simulation', () => {
   });
 
   it('a new drone (R) has a full battery and clean stats', () => {
-    const sim = new QuadSimulation();
+    const sim = newSim();
     run(sim, ['KeyW'], 5);
-    expect(sim.batteryNow.drawnMah).toBeGreaterThan(0);
+    expect(sim.batteryNow!.drawnMah).toBeGreaterThan(0);
     sim.reset();
-    expect(sim.batteryNow.drawnMah).toBe(0);
-    expect(sim.batteryNow.charge).toBe(1);
+    expect(sim.batteryNow!.drawnMah).toBe(0);
+    expect(sim.batteryNow!.charge).toBe(1);
     expect(sim.flightStats.airTime).toBe(0);
     expect(sim.flightStats.maxAltitude).toBe(0);
   });
 
   it('when the battery is empty the quad falls', () => {
-    const sim = new QuadSimulation();
+    const sim = newSim();
     run(sim, ['KeyW'], 4);
     // empty the pack at once
     const battery = (sim as unknown as { battery: Battery }).battery;
@@ -230,7 +237,7 @@ describe('battery in the quad simulation', () => {
   });
 
   it('a pack with a full charge flies the same as before: full throttle is not limited', () => {
-    const sim = new QuadSimulation();
+    const sim = newSim();
     sim.handleKey('KeyM');
     run(sim, ['ShiftLeft', 'KeyW'], 2);
     expect(sim.thrustG).toBeGreaterThan(3);
@@ -286,5 +293,28 @@ describe('flight stats and telemetry', () => {
     expect(osdBatteryText(low, 0, false)).not.toContain('LOW BATTERY');
     expect(osdBatteryText({ ...low, critical: true }, 0, true)).toContain('BATTERY EMPTY');
     expect(new Vector3().length()).toBe(0);
+  });
+});
+
+describe('the battery is off by default', () => {
+  it('no battery numbers anywhere, but the thrust and flight stats stay', () => {
+    expect(BATTERY_ENABLED).toBe(false);
+    const sim = new QuadSimulation();
+    const pressed = new Set(['KeyW']);
+    for (let i = 0; i < 500 * 3; i++) sim.step(pressed, PHYSICS_DT);
+    expect(sim.batteryNow).toBeUndefined();
+    const panel = sim.infoLines().join('\n');
+    expect(panel).not.toContain('Battery');
+    expect(panel).not.toContain('mAh');
+    expect(panel).toMatch(/Thrust: +\d\.\d\d g/);
+    expect(panel).toContain('Flight:');
+  });
+
+  it('the motors never run out of power, however long and hard it flies', () => {
+    const sim = new QuadSimulation();
+    sim.handleKey('KeyM');
+    const pressed = new Set(['ShiftLeft']);
+    for (let i = 0; i < 500 * 120; i++) sim.step(pressed, PHYSICS_DT); // 2 minutes at full throttle
+    expect(sim.thrustG).toBeGreaterThan(3);
   });
 });

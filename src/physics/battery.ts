@@ -15,6 +15,10 @@
 // motors follow it as long as it is under the limit (like the voltage
 // compensation of a real flight controller).
 
+// The battery is OFF for now: the motors never run out of power, and the screen
+// shows no battery numbers. Everything below stays ready: change this to true to turn it on.
+export const BATTERY_ENABLED = false;
+
 export interface BatterySpec {
   cells: number; // S: cells in series
   capacityAh: number; // Ah
