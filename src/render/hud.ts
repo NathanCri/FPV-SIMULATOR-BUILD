@@ -52,7 +52,11 @@ export class Hud {
   );
 
   toggle() {
-    this.visible = !this.visible;
+    this.setVisible(!this.visible);
+  }
+
+  setVisible(visible: boolean) {
+    this.visible = visible;
     this.horizon.style.display = this.visible ? 'block' : 'none';
     this.graphs.style.display = this.visible ? 'block' : 'none';
   }

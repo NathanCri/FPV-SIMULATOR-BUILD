@@ -1,6 +1,7 @@
 import type { Group } from 'three';
 import type { Drone } from '../drones/schema';
-import type { CameraConfig } from '../render/cameras';
+import type { AnalogSticks } from '../control/gamepad';
+import type { CameraConfig, CameraMode } from '../render/cameras';
 import type { QuadState } from '../physics/quadcopter';
 import type { Wind } from '../physics/wind';
 
@@ -21,6 +22,10 @@ export interface Simulation {
   readonly motorSpeeds: readonly number[]; // for the telemetry (any unit)
   readonly maxMotorSpeed: number; // value of motorSpeeds that means 100%
 
+  takeImpact?(): number; // m/s, the hardest hit on the ground since the last call (then it goes back to 0)
+  readonly modeLabel?: string; // short name of the flight mode for the OSD (ACRO, ANGLE)
+  readonly preferredCamera?: CameraMode; // the camera that goes with the current mode, if there is one
+  setAnalog?(sticks: AnalogSticks | undefined): void; // game controller sticks (vehicles that support them)
   setWind(wind: Wind): void; // the air this vehicle flies in (the same one for all, set by main)
   reset(): void;
   handleKey(code: string): void; // keys that only this vehicle uses

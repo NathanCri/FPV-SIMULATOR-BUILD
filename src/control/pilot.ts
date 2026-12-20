@@ -15,6 +15,20 @@ export interface Sticks {
   yaw: number; // + turn left (counter-clockwise seen from above, around +y)
 }
 
+// Precision mode: while this key is held the sticks only go half way, for small, careful moves
+// (in angle mode that is a 15° tilt, in acro the stick is half way, a lot less than half the rate).
+export const PRECISION_KEY = 'KeyX';
+export const PRECISION_SCALE = 0.5;
+
+export function scaleSticks(sticks: Sticks, factor: number): Sticks {
+  return {
+    throttle: sticks.throttle * factor,
+    roll: sticks.roll * factor,
+    pitch: sticks.pitch * factor,
+    yaw: sticks.yaw * factor,
+  };
+}
+
 // Keys (KeyboardEvent.code):
 //   W / S = climb / descend       A / D = turn left / right
 //   Arrow keys: Up = fly forward (nose down), Down = backward, Left / Right = bank
@@ -48,6 +62,12 @@ export class Pilot {
       pitch: moveToward(this.sticks.pitch, raw.pitch, step),
       yaw: moveToward(this.sticks.yaw, raw.yaw, step),
     };
+    this.heading += this.sticks.yaw * MAX_YAW_RATE * dt;
+  }
+
+  // Analog sticks (a game controller) already move smoothly: use them as they are
+  setDirect(raw: Sticks, dt: number) {
+    this.sticks = { ...raw };
     this.heading += this.sticks.yaw * MAX_YAW_RATE * dt;
   }
 

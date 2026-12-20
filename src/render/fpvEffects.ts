@@ -1,0 +1,222 @@
+import * as THREE from 'three';
+import { Vector3 } from 'three';
+import type { QuadState } from '../physics/quadcopter';
+import { EFFECT_SCALE } from './cameraDynamics';
+import type { CameraEffects } from './cameraDynamics';
+
+// The look of a real FPV camera: a wide lens that bends the edges (barrel distortion), a
+// slow shutter that smears fast movement (motion blur), dark corners, colors that split
+// a little at the edges, and noise when the signal is lost. It is only a picture effect: it
+// never changes the physics.
+export interface FpvLook {
+  distortion: number; // 0..~0.5, how much the edges are bent
+  pan: [number, number]; // screen units (0..1 = the whole picture) the picture slides during one exposure
+  rollBlur: number; // rad the picture turns around its center during one exposure
+  zoomBlur: number; // fraction of the radius the picture grows during one exposure (speed)
+  vignette: number; // 0..1
+  aberration: number; // 0..~0.01
+  glitch: number; // 0..1
+  black: number; // 0..1
+}
+
+export const NO_LOOK: FpvLook = {
+  distortion: 0,
+  pan: [0, 0],
+  rollBlur: 0,
+  zoomBlur: 0,
+  vignette: 0,
+  aberration: 0,
+  glitch: 0,
+  black: 0,
+};
+
+export const SHUTTER = 0.012; // s: the exposure time that makes the blur (a slow shutter)
+const MAX_PAN = 0.09; // the blur never gets longer than this (of the picture)
+const MAX_ROLL = 0.25; // rad
+const MAX_ZOOM = 0.07;
+const SPEED_FOR_FULL_ZOOM = 25; // m/s
+
+const clamp = (value: number, limit: number) => Math.min(Math.max(value, -limit), limit);
+
+// How the picture looks right now. omega: turning speed of the body (rad/s, BODY axes: x = roll,
+// y = yaw, z = pitch). tilt: how much the camera is tilted up on the frame (rad).
+export function fpvLook(
+  state: Pick<QuadState, 'omega' | 'velocity'>,
+  tilt: number,
+  verticalFov: number,
+  level: CameraEffects,
+  glitch = 0,
+  black = 0,
+): FpvLook {
+  const scale = EFFECT_SCALE[level];
+  if (scale === 0 && glitch === 0 && black === 0) return NO_LOOK;
+  const w = state.omega;
+  // The turning speed in the axes of the camera: around the view direction (roll of the
+  // picture), the camera's up (the picture slides sideways) and the camera's right (up/down)
+  const view = new Vector3(Math.cos(tilt), Math.sin(tilt), 0);
+  const up = new Vector3(-Math.sin(tilt), Math.cos(tilt), 0);
+  const aroundView = w.dot(view);
+  const aroundUp = w.dot(up);
+  const aroundRight = w.z;
+  const radiansPerScreen = (verticalFov * Math.PI) / 180; // about: the picture is one field of view tall
+  const speed = Math.min(state.velocity.length() / SPEED_FOR_FULL_ZOOM, 1);
+  return {
+    distortion: 0.28,
+    pan: [
+      clamp((scale * SHUTTER * aroundUp) / radiansPerScreen, MAX_PAN),
+      clamp((scale * SHUTTER * aroundRight) / radiansPerScreen, MAX_PAN),
+    ],
+    rollBlur: clamp(scale * SHUTTER * aroundView, MAX_ROLL),
+    zoomBlur: scale * MAX_ZOOM * speed,
+    vignette: 0.55 * Math.min(scale, 1.2),
+    aberration: 0.006 * Math.min(scale, 1.5),
+    glitch,
+    black,
+  };
+}
+
+const VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}`;
+
+const FRAGMENT = /* glsl */ `
+precision highp float;
+uniform sampler2D tDiffuse;
+uniform float aspect;
+uniform float time;
+uniform float distortion;
+uniform vec2 pan;
+uniform float rollBlur;
+uniform float zoomBlur;
+uniform float vignette;
+uniform float aberration;
+uniform float glitch;
+uniform float black;
+varying vec2 vUv;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7)) + time) * 43758.5453);
+}
+
+vec2 rotate(vec2 p, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+void main() {
+  vec2 uv = vUv;
+
+  // Signal lost: bands of the picture slide sideways, and noise takes over
+  if (glitch > 0.0) {
+    float band = floor(uv.y * 38.0);
+    float r = hash(vec2(band, floor(time * 24.0)));
+    if (r > 1.0 - 0.75 * glitch) uv.x += (hash(vec2(band, 3.7 + floor(time * 24.0))) - 0.5) * 0.7 * glitch;
+    uv.y = floor(uv.y * mix(2000.0, 60.0, glitch)) / mix(2000.0, 60.0, glitch);
+  }
+
+  // Wide lens: the edges are squeezed toward the center. Work in a square space (x scaled by the aspect)
+  vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.0;
+  float r2 = dot(p, p);
+  p *= (1.0 + distortion * r2) * 0.72;
+  vec2 q = p / vec2(aspect, 1.0) * 0.5;
+
+  // Slow shutter: average several samples along the movement of the picture
+  vec3 sum = vec3(0.0);
+  const int TAPS = 12;
+  for (int i = 0; i < TAPS; i++) {
+    float t = float(i) / float(TAPS - 1) - 0.5;
+    vec2 s = rotate(q * vec2(aspect, 1.0), rollBlur * t) / vec2(aspect, 1.0);
+    s = s * (1.0 + zoomBlur * t) + pan * t;
+    vec2 d = s * aberration * 1.5;
+    vec3 c;
+    c.r = texture2D(tDiffuse, clamp(vec2(0.5) + s + d, 0.001, 0.999)).r;
+    c.g = texture2D(tDiffuse, clamp(vec2(0.5) + s, 0.001, 0.999)).g;
+    c.b = texture2D(tDiffuse, clamp(vec2(0.5) + s - d, 0.001, 0.999)).b;
+    sum += c;
+  }
+  vec3 color = sum / float(TAPS);
+
+  // Dark corners
+  float edge = length((vUv - 0.5) * vec2(aspect * 0.55, 1.0));
+  color *= 1.0 - vignette * smoothstep(0.35, 0.95, edge);
+
+  // Noise and scan lines when the signal is lost
+  if (glitch > 0.0) {
+    float n = hash(vUv * vec2(640.0, 360.0) + time * 60.0);
+    float gray = dot(color, vec3(0.3, 0.59, 0.11));
+    color = mix(color, vec3(gray * 0.6 + n * 0.7), glitch * 0.85);
+    color *= 0.85 + 0.15 * sin(vUv.y * 900.0);
+  }
+  color *= 1.0 - black;
+
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+// Draws the scene into a texture and then onto the screen through the shader above.
+export class FpvPostProcess {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly target: THREE.WebGLRenderTarget;
+  private readonly screen: THREE.Scene;
+  private readonly orthographic = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly material: THREE.ShaderMaterial;
+  private time = 0;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.target = new THREE.WebGLRenderTarget(size.x, size.y, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+    });
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      uniforms: {
+        tDiffuse: { value: this.target.texture },
+        aspect: { value: size.x / size.y },
+        time: { value: 0 },
+        distortion: { value: 0 },
+        pan: { value: new THREE.Vector2() },
+        rollBlur: { value: 0 },
+        zoomBlur: { value: 0 },
+        vignette: { value: 0 },
+        aberration: { value: 0 },
+        glitch: { value: 0 },
+        black: { value: 0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.screen = new THREE.Scene();
+    this.screen.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material));
+  }
+
+  resize() {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.target.setSize(size.x, size.y);
+    this.material.uniforms.aspect!.value = size.x / size.y;
+  }
+
+  render(scene: THREE.Scene, camera: THREE.Camera, look: FpvLook, dt: number) {
+    this.time += dt;
+    const u = this.material.uniforms;
+    u.time!.value = this.time % 1000;
+    u.distortion!.value = look.distortion;
+    (u.pan!.value as THREE.Vector2).set(look.pan[0], look.pan[1]);
+    u.rollBlur!.value = look.rollBlur;
+    u.zoomBlur!.value = look.zoomBlur;
+    u.vignette!.value = look.vignette;
+    u.aberration!.value = look.aberration;
+    u.glitch!.value = look.glitch;
+    u.black!.value = look.black;
+    this.renderer.setRenderTarget(this.target);
+    this.renderer.render(scene, camera);
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.screen, this.orthographic);
+  }
+}

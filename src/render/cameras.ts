@@ -1,6 +1,8 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { bodyToWorld, quatFromAxisAngle } from '../physics/rotation';
+import { bodyToWorld, quatFromAxisAngle, worldToBody } from '../physics/rotation';
 import type { QuadState } from '../physics/quadcopter';
+import { CAMERA_EFFECT_LEVELS, CameraDynamics, EFFECT_SCALE, NO_OFFSETS } from './cameraDynamics';
+import type { CameraEffects, MountOffsets } from './cameraDynamics';
 
 export type CameraMode = 'chase' | 'fpv' | 'fixed';
 export const CAMERA_MODES: readonly CameraMode[] = ['chase', 'fpv', 'fixed'];
@@ -25,6 +27,8 @@ export interface CameraConfig {
   chaseMinHeight: number; // m, the camera never goes under the ground
   chaseFov: number; // degrees
   chaseRate: number; // 1/s, how fast the chase camera follows (higher = tighter)
+  chasePitchFollow: number; // 0..1, how much the chase camera swings with the pitch of the vehicle
+  chaseRollFollow: number; // 0..1, how much the chase camera banks with the vehicle
   fpvOffset: Vector3; // m, position of the camera on the BODY frame
   fpvTilt: number; // rad, tilt up (real FPV cameras are tilted up)
   fpvFov: number; // degrees
@@ -38,9 +42,11 @@ export const QUAD_CAMERAS: CameraConfig = {
   chaseMinHeight: 0.15,
   chaseFov: 60,
   chaseRate: 5,
+  chasePitchFollow: 0.55,
+  chaseRollFollow: 0.3,
   fpvOffset: new Vector3(0.06, 0.02, 0),
   fpvTilt: (25 * Math.PI) / 180,
-  fpvFov: 95,
+  fpvFov: 105,
   fixedPosition: new Vector3(6, 1.6, 6),
   fixedFraming: 2,
 };
@@ -51,6 +57,8 @@ export const PLANE_CAMERAS: CameraConfig = {
   chaseMinHeight: 0.3,
   chaseFov: 65,
   chaseRate: 12, // the airplane is fast: a loose camera would stay far behind
+  chasePitchFollow: 0.6,
+  chaseRollFollow: 0.25,
   fpvOffset: new Vector3(0.3, 0.05, 0), // on the nose
   fpvTilt: 0,
   fpvFov: 90,
@@ -76,25 +84,44 @@ function headingOf(state: QuadState): number {
   return Math.atan2(-nose.z, nose.x);
 }
 
+// How much the chase camera swings with the vehicle (rad). With no argument the camera
+// only follows the heading, like in the first versions.
+export interface ChaseFollow {
+  pitch: number; // positive = nose up
+  roll: number; // positive = right side down
+}
+export const NO_FOLLOW: ChaseFollow = { pitch: 0, roll: 0 };
+
+// Pitch and roll of the vehicle (rad)
+export function pitchAndRoll(state: QuadState): ChaseFollow {
+  const nose = bodyToWorld(state.orientation, X_AXIS);
+  const right = bodyToWorld(state.orientation, Z_AXIS);
+  return { pitch: Math.asin(Math.min(Math.max(nose.y, -1), 1)), roll: Math.asin(Math.min(Math.max(-right.y, -1), 1)) };
+}
+
 // The pose a camera mode WANTS to have for the current state of the vehicle.
+// follow: the chase camera swings with the vehicle by this much (see ChaseFollow).
+// mount: what the soft mount of the FPV camera does right now (see cameraDynamics).
 export function targetPose(
   mode: CameraMode,
   state: QuadState,
   config: CameraConfig = QUAD_CAMERAS,
+  follow: ChaseFollow = NO_FOLLOW,
+  mount: MountOffsets = NO_OFFSETS,
 ): CameraPose {
   if (mode === 'chase') {
-    // Follows only the heading of the vehicle, so it does not roll with it
-    const behind = new Vector3(-config.chaseDistance, config.chaseHeight, 0).applyAxisAngle(
-      Y_AXIS,
-      headingOf(state),
-    );
+    // Follows the heading of the vehicle, and a part of its pitch and roll: when the nose
+    // goes up the camera goes down behind it and looks up; it banks a little in the turns.
+    const behind = new Vector3(-config.chaseDistance, config.chaseHeight, 0)
+      .applyAxisAngle(Z_AXIS, follow.pitch)
+      .applyAxisAngle(Y_AXIS, headingOf(state));
     const position = state.position.clone().add(behind);
     position.y = Math.max(position.y, config.chaseMinHeight);
-    return {
-      position,
-      orientation: lookAt(position, state.position),
-      fov: config.chaseFov,
-    };
+    // the camera looks along -z: banking is a turn around that axis
+    const orientation = lookAt(position, state.position).multiply(
+      quatFromAxisAngle(Z_AXIS, -follow.roll),
+    );
+    return { position, orientation, fov: config.chaseFov };
   }
 
   if (mode === 'fpv') {
@@ -103,12 +130,14 @@ export function targetPose(
     // Then it is tilted up around the body z axis, then the body turns.
     const orientation = state.orientation
       .clone()
-      .multiply(quatFromAxisAngle(Z_AXIS, config.fpvTilt))
+      .multiply(quatFromAxisAngle(X_AXIS, mount.roll))
+      .multiply(quatFromAxisAngle(Z_AXIS, config.fpvTilt + mount.pitch))
       .multiply(quatFromAxisAngle(Y_AXIS, -Math.PI / 2));
+    const offset = config.fpvOffset.clone().add(new Vector3(0, mount.lift, 0));
     return {
-      position: state.position.clone().add(bodyToWorld(state.orientation, config.fpvOffset)),
+      position: state.position.clone().add(bodyToWorld(state.orientation, offset)),
       orientation,
-      fov: config.fpvFov,
+      fov: config.fpvFov + mount.fovAdd,
     };
   }
 
@@ -122,11 +151,24 @@ export function targetPose(
   };
 }
 
+// What the main loop tells the camera each frame, besides the state of the vehicle.
+export interface CameraInputs {
+  simDt?: number; // s of simulated time in this frame (0 when paused). Default: dt
+  throttle?: number; // 0..1, average speed of the motors. Default 0
+}
+
+const MAX_CHASE_STRETCH = 6; // the chase camera is never farther than this many chase distances (only for extreme speeds)
+const MAX_FOLLOW_RATE = 7; // 1/s, how fast the chase camera follows the pitch and roll
+
 // Holds the current camera mode and smooths the movement of the camera.
 export class CameraRig {
   mode: CameraMode = 'chase';
+  effects: CameraEffects = 'normal';
   config: CameraConfig;
   private pose: CameraPose | undefined = undefined;
+  private readonly dynamics = new CameraDynamics();
+  private previousVelocity: Vector3 | undefined = undefined;
+  private follow: ChaseFollow = { pitch: 0, roll: 0 };
 
   constructor(config: CameraConfig = QUAD_CAMERAS) {
     this.config = config;
@@ -138,14 +180,56 @@ export class CameraRig {
     this.pose = undefined;
   }
 
+  setMode(mode: CameraMode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.pose = undefined;
+  }
+
+  nextEffects() {
+    const index = CAMERA_EFFECT_LEVELS.indexOf(this.effects);
+    this.effects = CAMERA_EFFECT_LEVELS[(index + 1) % CAMERA_EFFECT_LEVELS.length] ?? 'normal';
+  }
+
+  // The vehicle was put back at the start: forget the swings of the old flight
+  reset() {
+    this.dynamics.reset();
+    this.previousVelocity = undefined;
+    this.follow = { pitch: 0, roll: 0 };
+    this.pose = undefined;
+  }
+
   nextMode() {
     const index = CAMERA_MODES.indexOf(this.mode);
     this.mode = CAMERA_MODES[(index + 1) % CAMERA_MODES.length] ?? 'chase';
     this.pose = undefined; // jump to the new camera, no transition
   }
 
-  update(state: QuadState, dt: number): CameraPose {
-    const target = targetPose(this.mode, state, this.config);
+  update(state: QuadState, dt: number, inputs: CameraInputs = {}): CameraPose {
+    const simDt = inputs.simDt ?? dt;
+    // Acceleration of the vehicle (m/s2) from the change of velocity in this frame
+    let accel = new Vector3();
+    if (this.previousVelocity !== undefined && simDt > 0) {
+      accel = worldToBody(state.orientation, state.velocity.clone().sub(this.previousVelocity).divideScalar(simDt));
+    }
+    this.previousVelocity = state.velocity.clone();
+
+    const scale = EFFECT_SCALE[this.effects];
+    const mount = this.dynamics.step(dt, accel, inputs.throttle ?? 0, state.velocity.length(), this.effects);
+
+    // The chase camera follows a smoothed pitch and roll
+    const now = pitchAndRoll(state);
+    const follow = 1 - Math.exp(-MAX_FOLLOW_RATE * dt);
+    this.follow = {
+      pitch: this.follow.pitch + (now.pitch - this.follow.pitch) * follow,
+      roll: this.follow.roll + (now.roll - this.follow.roll) * follow,
+    };
+    const swing: ChaseFollow = {
+      pitch: scale * this.config.chasePitchFollow * this.follow.pitch,
+      roll: scale * this.config.chaseRollFollow * this.follow.roll,
+    };
+
+    const target = targetPose(this.mode, state, this.config, swing, mount);
     const rate =
       this.mode === 'chase' ? this.config.chaseRate : this.mode === 'fixed' ? FIXED_RATE : undefined;
     if (this.pose === undefined || rate === undefined) {
@@ -153,9 +237,28 @@ export class CameraRig {
       return target;
     }
     const blend = 1 - Math.exp(-rate * dt);
+    // A camera that follows with a lag stays behind a moving vehicle by about speed / rate (4 m
+    // behind a climb of 20 m/s with a rate of 5): the vehicle would leave the picture. The
+    // exact lag of this smoothing is added to the target, so the camera keeps its distance.
+    const lead =
+      this.mode === 'chase' && dt > 0
+        ? state.velocity.clone().multiplyScalar(dt / (Math.exp(rate * dt) - 1))
+        : new Vector3();
+    const position = this.pose.position.clone().lerp(target.position.clone().add(lead), blend);
+    let orientation = target.orientation;
+    if (this.mode === 'chase') {
+      // never too far, whatever the vehicle does (a punch of the throttle, a crash)
+      const away = position.clone().sub(state.position);
+      const farthest = MAX_CHASE_STRETCH * this.config.chaseDistance;
+      if (away.length() > farthest) position.copy(state.position).add(away.setLength(farthest));
+      position.y = Math.max(position.y, this.config.chaseMinHeight);
+      // and always looking at the vehicle: aim from the real position of the camera
+      orientation = lookAt(position, state.position).multiply(quatFromAxisAngle(Z_AXIS, -swing.roll));
+    }
+    // (the tripod camera does not move, so it aims straight at the vehicle too)
     this.pose = {
-      position: this.pose.position.clone().lerp(target.position, blend),
-      orientation: this.pose.orientation.clone().slerp(target.orientation, blend),
+      position,
+      orientation,
       fov: this.pose.fov + (target.fov - this.pose.fov) * blend,
     };
     return this.pose;

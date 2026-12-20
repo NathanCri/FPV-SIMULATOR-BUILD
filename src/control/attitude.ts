@@ -85,6 +85,16 @@ export class AttitudeController {
       clampRate(angleP * angleError.z),
     );
 
+    return this.torqueForRate(wantedRate, omega, dt);
+  }
+
+  // Acro mode: there is no angle loop, the pilot gives the wanted rate (rad/s, BODY
+  // frame: x = roll, y = yaw, z = pitch) and only the rate loop works.
+  updateRate(omega: Vector3, wantedRate: Vector3, dt: number): Vector3 {
+    return this.torqueForRate(wantedRate, omega, dt);
+  }
+
+  private torqueForRate(wantedRate: Vector3, omega: Vector3, dt: number): Vector3 {
     // Inner loop: angular acceleration needed to reach that rate
     const acceleration = new Vector3(
       this.pids[0].update(wantedRate.x - omega.x, dt),

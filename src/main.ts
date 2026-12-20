@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { PHYSICS_DT } from './physics/constants';
+import { BUTTON_KEYS, isMoving, sticksFromAxes } from './control/gamepad';
 import { CameraRig } from './render/cameras';
+import { FpvPostProcess, NO_LOOK, fpvLook } from './render/fpvEffects';
+import { Osd } from './render/osd';
+import { CRASH_SPEED, SignalLoss } from './render/signalLoss';
 import { Hud } from './render/hud';
 import { EditorPanel } from './editor/editorPanel';
 import { WIND_PRESETS, Wind } from './physics/wind';
@@ -33,6 +37,7 @@ let paused = false;
 let simTime = 0; // s of simulated time since the last reset
 const cameraRig = new CameraRig(sim.cameras);
 const recorder = new TelemetryRecorder();
+const signal = new SignalLoss(); // the video of the FPV camera is lost for a moment after a crash
 
 // Saves the recorded telemetry as a CSV file (opens in Excel or Python)
 function downloadCsv() {
@@ -44,10 +49,17 @@ function downloadCsv() {
   URL.revokeObjectURL(link.href);
 }
 
-function resetSimulation() {
+// A new drone at the start, upright (the same as at the beginning). The video signal is left alone.
+function respawn() {
   sim.reset();
   simTime = 0;
   recorder.clear();
+  cameraRig.reset(); // the swings of the old flight do not carry over
+}
+
+function resetSimulation() {
+  respawn();
+  signal.reset();
 }
 
 // ---- Rendering setup ----
@@ -57,6 +69,15 @@ document.body.style.overflow = 'hidden';
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
+const post = new FpvPostProcess(renderer);
+const osd = new Osd();
+
+// Text over the picture while the video signal is lost
+const signalText = document.createElement('div');
+signalText.style.cssText =
+  'position:fixed;left:0;right:0;top:48%;text-align:center;pointer-events:none;display:none;' +
+  'font:bold 22px monospace;letter-spacing:3px;';
+document.body.appendChild(signalText);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1a2233);
@@ -136,6 +157,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  post.resize();
 });
 
 // ---- Drone editor: [B] ----
@@ -152,6 +174,34 @@ const editor = new EditorPanel(sim.drone, {
     pressed.clear();
   },
 });
+
+// ---- Game controller (two analog sticks, like the radio of an FPV pilot) ----
+let padActive = false; // true once a stick has been moved; a flying key gives the control back to the keyboard
+const padButtons: boolean[] = [];
+
+function pollGamepad() {
+  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+  const pad = pads.find((p): p is Gamepad => p !== null && p.connected);
+  if (!pad) {
+    padActive = false;
+  } else {
+    const sticks = sticksFromAxes(pad.axes);
+    if (isMoving(sticks)) padActive = true;
+    pad.buttons.forEach((button, index) => {
+      const wasPressed = padButtons[index] === true;
+      padButtons[index] = button.pressed;
+      const code = BUTTON_KEYS[index];
+      if (button.pressed && !wasPressed && code) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+      }
+    });
+    if (padActive) {
+      for (const vehicle of simulations) vehicle.setAnalog?.(sticks);
+      return;
+    }
+  }
+  for (const vehicle of simulations) vehicle.setAnalog?.(undefined);
+}
 
 // ---- Keyboard ----
 const pressed = new Set<string>();
@@ -177,6 +227,7 @@ window.addEventListener('keydown', (event) => {
   if (CONTROL_KEYS.has(event.code) || event.code === 'Space') {
     event.preventDefault(); // stops the arrows and space from scrolling the page
   }
+  if (CONTROL_KEYS.has(event.code)) padActive = false; // a key was pressed: the keyboard flies again
   if (event.repeat) return;
   if (event.code === 'KeyR') {
     resetSimulation();
@@ -184,8 +235,12 @@ window.addEventListener('keydown', (event) => {
     selectVehicle((current + 1) % simulations.length);
   } else if (event.code === 'KeyC') {
     cameraRig.nextMode();
+  } else if (event.code === 'KeyK') {
+    cameraRig.nextEffects();
   } else if (event.code === 'KeyH') {
-    hud.toggle();
+    // the instruments of the chase and the FPV views are hidden or shown separately
+    const view = cameraRig.mode === 'fpv' ? 'fpv' : 'chase';
+    panelsShown[view] = !panelsShown[view];
   } else if (event.code === 'KeyE') {
     downloadCsv();
   } else if (event.code === 'KeyN') {
@@ -200,6 +255,7 @@ window.addEventListener('keydown', (event) => {
     paused = !paused;
   } else {
     sim.handleKey(event.code);
+    if (event.code === 'KeyM' && sim.preferredCamera) cameraRig.setMode(sim.preferredCamera);
     if (event.code === 'KeyF') {
       simTime = 0;
       recorder.clear();
@@ -233,6 +289,7 @@ function sign(value: number, decimals = 1): string {
 }
 
 const hud = new Hud();
+const panelsShown = { chase: true, fpv: false }; // [H]: the text panel and the instruments, for each kind of view
 
 selectVehicle(0);
 
@@ -244,9 +301,12 @@ function frame(now: number) {
   const elapsed = Math.min((now - lastTime) / 1000, 0.1);
   lastTime = now;
 
+  pollGamepad();
+  let simulated = 0; // s of physics done in this frame (for the camera)
   if (!paused && !editor.isOpen) {
     accumulator += elapsed;
     while (accumulator >= PHYSICS_DT) {
+      simulated += PHYSICS_DT;
       sim.step(pressed, PHYSICS_DT);
       simTime += PHYSICS_DT;
       recorder.record(
@@ -261,21 +321,33 @@ function frame(now: number) {
   }
 
   // Camera: chase, FPV or fixed (switch with C). The vehicle is hidden in FPV.
-  const pose = cameraRig.update(sim.state, elapsed);
+  const motors = sim.motorSpeeds;
+  const throttle = motors.length > 0 ? motors.reduce((a: number, b: number) => a + b, 0) / motors.length / sim.maxMotorSpeed : 0;
+  const pose = cameraRig.update(sim.state, elapsed, { simDt: simulated, throttle });
   camera.position.copy(pose.position);
   camera.quaternion.copy(pose.orientation);
   if (camera.fov !== pose.fov) {
     camera.fov = pose.fov;
     camera.updateProjectionMatrix();
   }
-  sim.model.visible = cameraRig.mode !== 'fpv';
+  const fpvView = cameraRig.mode === 'fpv';
+  sim.model.visible = !fpvView;
+
+  // The signal of the FPV video is lost after a crash
+  const impact = sim.takeImpact?.() ?? 0;
+  if (impact > CRASH_SPEED && fpvView && cameraRig.effects !== 'off') signal.trigger();
+  signal.update(elapsed);
+  if (signal.takeReconnect()) respawn(); // after a crash: "CAM CONNECTED" and a new drone at the start
+  signalText.style.display = signal.text && fpvView ? 'block' : 'none'; // the video of the FPV camera only
+  signalText.textContent = signal.text;
+  signalText.style.color = signal.phase === 'lost' ? '#ff3030' : '#30ff60';
 
   // Values for the screen (conversions only happen here)
   const data = flightData(sim.state, sim.motorSpeeds, sim.maxMotorSpeed, sim.groundOffset);
 
   overlay.textContent =
     `FPV Simulator - ${sim.title}${paused ? '  (PAUSED)' : ''}\n` +
-    `Camera:   ${cameraRig.mode}\n` +
+    `Camera:   ${cameraRig.mode}, effects ${cameraRig.effects} [K]\n` +
     `Mass:     ${sim.mass.toFixed(3)} kg (${kgToLb(sim.mass).toFixed(3)} lb)\n` +
     `Altitude: ${data.altitude.toFixed(2)} m (${metersToFeet(data.altitude).toFixed(1)} ft)\n` +
     `Speed:    ${data.speed.toFixed(1)} m/s (${msToKmh(data.speed).toFixed(1)} km/h, ${msToMph(data.speed).toFixed(1)} mph)\n` +
@@ -284,13 +356,28 @@ function frame(now: number) {
     sim.infoLines().join('\n') +
     `\nTime:     ${simTime.toFixed(1)} s\n\n` +
     sim.help.join('\n') +
-    '\n[C] camera  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle  [N] wind';
+    '\n[C] camera  [K] camera look  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle  [N] wind';
 
   if (partsPanel.style.display !== 'none') partsPanel.textContent = sim.partLines.join('\n');
 
   hud.draw(data, recorder);
 
-  renderer.render(scene, camera);
+  const showPanels = fpvView ? panelsShown.fpv : panelsShown.chase;
+  hud.setVisible(showPanels);
+  overlay.style.display = showPanels ? 'block' : 'none';
+  const look = new THREE.Vector3(0, 0, -1).applyQuaternion(pose.orientation);
+  osd.show(fpvView, {
+    speed: data.speed,
+    altitude: data.altitude,
+    throttle: data.throttle,
+    mode: sim.modeLabel ?? 'FLY',
+    aim: (Math.asin(Math.min(Math.max(look.y, -1), 1)) * 180) / Math.PI,
+  });
+  const fpvStyle = fpvView
+    ? fpvLook(sim.state, sim.cameras.fpvTilt, camera.fov, cameraRig.effects, signal.glitch, signal.black)
+    : NO_LOOK;
+  if (fpvStyle === NO_LOOK) renderer.render(scene, camera);
+  else post.render(scene, camera, fpvStyle, elapsed);
   requestAnimationFrame(frame);
 }
 
