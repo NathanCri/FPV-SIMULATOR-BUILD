@@ -92,6 +92,7 @@ export class AttitudeAssist {
     pitchStick: number,
     dt: number,
     onGround = false,
+    airVelocity: Vector3 = state.velocity, // m/s, world: velocity relative to the AIR (with wind, not the ground speed)
   ): AssistOutput {
     const c = this.config;
     const nose = bodyToWorld(state.orientation, X_AXIS);
@@ -102,7 +103,7 @@ export class AttitudeAssist {
     const pitchRate = state.omega.z;
 
     // Angle of attack: the air comes from below the nose
-    const velocityBody = bodyToWorld(state.orientation.clone().invert(), state.velocity);
+    const velocityBody = bodyToWorld(state.orientation.clone().invert(), airVelocity);
     const alpha = velocityBody.length() > 2 ? Math.atan2(-velocityBody.y, velocityBody.x) : 0;
 
     // ---- Roll: bank angle -> roll rate -> aileron

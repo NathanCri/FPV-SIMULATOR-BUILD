@@ -1,5 +1,6 @@
 import { MOTOR_COUNT, createQuadState, stepQuad } from './quadcopter';
 import type { QuadParams, QuadState } from './quadcopter';
+import type { Vector3 } from 'three';
 import { stepMotors } from './motors';
 import type { MotorParams } from './motors';
 
@@ -23,8 +24,9 @@ export function stepVehicle(
   vehicle: Vehicle,
   motorTargets: readonly number[],
   dt: number,
+  wind?: Vector3, // m/s, the speed of the air (world frame); default: no wind
 ): Vehicle {
   const motorSpeeds = stepMotors(motor, vehicle.motorSpeeds, motorTargets, dt);
-  const state = stepQuad(params, vehicle.state, motorSpeeds, dt);
+  const state = stepQuad(params, vehicle.state, motorSpeeds, dt, wind);
   return { state, motorSpeeds };
 }

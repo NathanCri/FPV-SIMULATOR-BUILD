@@ -3,6 +3,7 @@ import { PHYSICS_DT } from './physics/constants';
 import { CameraRig } from './render/cameras';
 import { Hud } from './render/hud';
 import { EditorPanel } from './editor/editorPanel';
+import { WIND_PRESETS, Wind } from './physics/wind';
 import { AirplaneSimulation } from './simulations/airplaneSimulation';
 import { createSimulation } from './simulations/factory';
 import { QuadSimulation } from './simulations/quadSimulation';
@@ -21,6 +22,12 @@ import {
 const simulations: Simulation[] = [new QuadSimulation(), new AirplaneSimulation()];
 let current = 0;
 let sim: Simulation = simulations[0] as Simulation;
+
+// The wind is the same for all the vehicles. [N] changes it: calm, light, moderate, strong.
+let windIndex = 0;
+let windChanges = 0;
+let wind = new Wind(WIND_PRESETS[0], 1);
+for (const vehicle of simulations) vehicle.setWind(wind);
 
 let paused = false;
 let simTime = 0; // s of simulated time since the last reset
@@ -110,6 +117,7 @@ function selectVehicle(index: number) {
   scene.remove(sim.model);
   current = index;
   sim = simulations[current] as Simulation;
+  sim.setWind(wind);
   scene.add(sim.model);
   cameraRig.setConfig(sim.cameras);
   pad.visible = !sim.hasRunway;
@@ -180,6 +188,12 @@ window.addEventListener('keydown', (event) => {
     hud.toggle();
   } else if (event.code === 'KeyE') {
     downloadCsv();
+  } else if (event.code === 'KeyN') {
+    windIndex = (windIndex + 1) % WIND_PRESETS.length;
+    windChanges++;
+    // a different seed each time, so each change gives new gusts
+    wind = new Wind(WIND_PRESETS[windIndex], 100 + windChanges);
+    for (const vehicle of simulations) vehicle.setWind(wind);
   } else if (event.code === 'KeyP') {
     partsPanel.style.display = partsPanel.style.display === 'none' ? 'block' : 'none';
   } else if (event.code === 'Space') {
@@ -270,7 +284,7 @@ function frame(now: number) {
     sim.infoLines().join('\n') +
     `\nTime:     ${simTime.toFixed(1)} s\n\n` +
     sim.help.join('\n') +
-    '\n[C] camera  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle';
+    '\n[C] camera  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle  [N] wind';
 
   if (partsPanel.style.display !== 'none') partsPanel.textContent = sim.partLines.join('\n');
 

@@ -10,6 +10,7 @@ import type { AirfoilParams } from './aerodynamics';
 import { stepRotation } from './rigidBody';
 import { bodyToWorld } from './rotation';
 import type { QuadState } from './quadcopter';
+import { NO_WIND } from './wind';
 
 // A fixed-wing airplane is a rigid body with several aerodynamic PANELS
 // (left wing, right wing, horizontal tail, vertical fin). Each panel feels the
@@ -248,10 +249,11 @@ export function stepAirplane(
   state: AirplaneState,
   dt: number,
   controls: FlightControls = NO_CONTROLS,
+  wind: Vector3 = NO_WIND, // m/s, the speed of the air (world frame)
 ): AirplaneState {
-  // The air does not move (no wind yet), so the velocity relative to the air
-  // is just the velocity of the airplane, written in the BODY frame.
-  const velocityBody = bodyToWorld(state.orientation.clone().invert(), state.velocity);
+  // What the wings feel is the velocity relative to the AIR (the airplane minus
+  // the wind), written in the BODY frame.
+  const velocityBody = bodyToWorld(state.orientation.clone().invert(), state.velocity.clone().sub(wind));
   const air = aerodynamics(plane, velocityBody, state.omega, controls);
   const thrust = propellerThrust(plane.propulsion, velocityBody, controls.throttle);
   const force = air.force.add(thrust.force);

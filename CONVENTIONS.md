@@ -211,3 +211,15 @@ The base createRacingQuad() has no drag (so the physics tests stay exact). The s
 - Tail types (`setTailType`, `detectTailType` in src/editor/edit.ts): conventional, t-tail and canard. The wing and tail parts are found by their tags `wing` and `tail`. A canard goes 32 cm in front of the wing with incidence +7°; its elevator effect changes sign (stick back must always raise the nose) and the battery moves 10 cm forward. Going back moves it back. A T-tail only changes the height: there is no wing wake in the model.
 - The analysis moves each control and checks the direction: elevator (nose up is positive about +z), ailerons (+x), rudder (negative about +y). A control that turns the airplane the wrong way is an `error` finding (`reversed-elevator`, `reversed-ailerons`, `reversed-rudder`).
 - Tests: tests/tailTypes.test.ts.
+
+## Wind and gusts (Phase 9)
+
+- The wind is a **world-frame air velocity** (m/s). Everything aerodynamic uses the velocity **relative to the air**: `velocity - wind`. Ground speed (what the vehicle does over the ground) and airspeed (what the wings and the drag feel) are different numbers; the HUD shows both.
+- `src/physics/wind.ts` owns the model: `WindSettings { name, speed, fromDeg, gust }`, `WIND_PRESETS` (calm, light breeze, moderate wind, strong wind), `windShear(height)` and `class Wind` with `at(time, height)`.
+- `fromDeg` is where the wind comes from, measured from the vehicle's start heading (+x). 0 = headwind, 90 = from the right. The mean wind vector is `(-cos(from), 0, -sin(from)) * speed`.
+- Gusts are a sum of 6 sines per axis (0.08-1.2 Hz, amplitude proportional to f^(-1/3)), normalised so the RMS equals `gust`; vertical gusts are half as strong. The phases come from a seeded PRNG (mulberry32), so **the wind is a pure function of time and seed**: same seed, same flight, and `reset()` replays the same gusts.
+- Height shear: `(max(h, 1) / 10) ^ 0.2`, clamped to [0.55, 1.6]. The wind speed in the settings is the one at 10 m.
+- Physics functions take an optional last argument `wind` (default `NO_WIND`), so old calls and tests keep working: `stepQuad(..., dt, wind)`, `stepVehicle(..., dt, wind)`, `stepAirplane(plane, state, dt, controls, wind)`.
+- Simulations own a `Wind`, the current `air` vector and a `time`. `setWind(wind)` is part of the `Simulation` interface. `step()` advances `time` and samples the wind at the vehicle's height. `reset()` sets `time` back to 0.
+- The airplane assist needs the **air-relative** velocity for its stall protection (`update(..., airVelocity)`), not the ground velocity.
+- Key `N` cycles the presets (new seed each time). The presets are small on purpose: the trainer flies at about 12 m/s, so 7 m/s is already a strong wind for it.

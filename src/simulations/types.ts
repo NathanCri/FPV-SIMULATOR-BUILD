@@ -2,6 +2,7 @@ import type { Group } from 'three';
 import type { Drone } from '../drones/schema';
 import type { CameraConfig } from '../render/cameras';
 import type { QuadState } from '../physics/quadcopter';
+import type { Wind } from '../physics/wind';
 
 // What the main loop needs to know about a vehicle (quad or airplane).
 // The physics, the keyboard and the 3D model of each vehicle are inside it.
@@ -20,6 +21,7 @@ export interface Simulation {
   readonly motorSpeeds: readonly number[]; // for the telemetry (any unit)
   readonly maxMotorSpeed: number; // value of motorSpeeds that means 100%
 
+  setWind(wind: Wind): void; // the air this vehicle flies in (the same one for all, set by main)
   reset(): void;
   handleKey(code: string): void; // keys that only this vehicle uses
   step(pressed: ReadonlySet<string>, dt: number): void; // one physics step

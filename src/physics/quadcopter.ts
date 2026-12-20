@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import { GRAVITY } from './constants';
 import { boxInertia, stepRotation } from './rigidBody';
 import { bodyToWorld } from './rotation';
+import { NO_WIND } from './wind';
 
 export interface QuadParams {
   mass: number; // kg
@@ -117,6 +118,7 @@ export function stepQuad(
   state: QuadState,
   motorSpeeds: readonly number[],
   dt: number,
+  wind: Vector3 = NO_WIND, // m/s, the speed of the air (world frame)
 ): QuadState {
   const { force, torque } = thrustAndTorque(params, motorSpeeds);
 
@@ -126,11 +128,13 @@ export function stepQuad(
   );
   acceleration.y -= GRAVITY;
 
-  // Air drag always opposes the velocity: F = -(c1 + c2·|v|)·v
+  // Air drag always opposes the velocity relative to the AIR: F = -(c1 + c2·|v|)·v.
+  // With wind, a quad that is standing still is pushed by the air.
+  const relative = state.velocity.clone().sub(wind);
   const dragCoeff =
     (params.linearDrag ?? 0) +
-    (params.quadraticDrag ?? 0) * state.velocity.length();
-  acceleration.addScaledVector(state.velocity, -dragCoeff / params.mass);
+    (params.quadraticDrag ?? 0) * relative.length();
+  acceleration.addScaledVector(relative, -dragCoeff / params.mass);
 
   const velocity = state.velocity.clone().addScaledVector(acceleration, dt);
   const position = state.position.clone().addScaledVector(velocity, dt);

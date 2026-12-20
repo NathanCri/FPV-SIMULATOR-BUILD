@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import { FlightController } from '../control/flightController';
 import { GROUND_CLEARANCE, applyGround } from '../physics/ground';
 import { createRacingMotor } from '../physics/motors';
@@ -10,6 +11,8 @@ import type { QuadParams } from '../physics/quadcopter';
 import type { Vehicle } from '../physics/vehicle';
 import { QUAD_CAMERAS } from '../render/cameras';
 import { createQuadModel, spinPropellers } from '../render/quadModel';
+import { Wind } from '../physics/wind';
+import { windInfoLines } from './windInfo';
 import type { Simulation } from './types';
 
 export class QuadSimulation implements Simulation {
@@ -35,6 +38,9 @@ export class QuadSimulation implements Simulation {
   private readonly flight: FlightController;
   private readonly quadModel: ReturnType<typeof createQuadModel>;
   private vehicle: Vehicle = this.newVehicle();
+  private wind = new Wind();
+  private air = new Vector3(); // m/s, the speed of the air now
+  private time = 0; // s, since the last reset (the gusts depend on it)
 
   constructor(drone: QuadDrone = loadRacingQuad()) {
     this.drone = drone;
@@ -67,9 +73,14 @@ export class QuadSimulation implements Simulation {
     return vehicle;
   }
 
+  setWind(wind: Wind) {
+    this.wind = wind;
+  }
+
   reset() {
     this.vehicle = this.newVehicle();
     this.flight.reset();
+    this.time = 0;
   }
 
   handleKey() {
@@ -78,7 +89,9 @@ export class QuadSimulation implements Simulation {
 
   step(pressed: ReadonlySet<string>, dt: number) {
     const targets = this.flight.update(this.vehicle, pressed, dt);
-    const next = stepVehicle(this.params, this.motor, this.vehicle, targets, dt);
+    this.time += dt;
+    this.air = this.wind.at(this.time, this.vehicle.state.position.y);
+    const next = stepVehicle(this.params, this.motor, this.vehicle, targets, dt, this.air);
     this.vehicle = { ...next, state: applyGround(next.state, dt) };
   }
 
@@ -92,6 +105,6 @@ export class QuadSimulation implements Simulation {
     const percent = this.vehicle.motorSpeeds
       .map((value, i) => `M${i + 1} ${Math.round((100 * value) / this.motor.maxSpeed)}%`)
       .join('  ');
-    return [`Motors:   ${percent}`];
+    return [`Motors:   ${percent}`, ...windInfoLines(this.wind, this.air, this.vehicle.state.velocity)];
   }
 }

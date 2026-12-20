@@ -16,6 +16,8 @@ import { airplaneParamsFromDrone } from '../parts/build';
 import { loadTrainerPlane } from '../drones/library';
 import { bodyToWorld } from '../physics/rotation';
 import { PLANE_CAMERAS } from '../render/cameras';
+import { Wind } from '../physics/wind';
+import { windInfoLines } from './windInfo';
 import { createAirplaneModel, updateAirplaneModel } from '../render/airplaneModel';
 import { radToDeg } from '../units';
 import type { Simulation } from './types';
@@ -57,6 +59,9 @@ export class AirplaneSimulation implements Simulation {
   private airplane: AirplaneState = this.onRunway();
   private status: FlightStatus = 'landed';
   private controls: FlightControls = { ...NO_CONTROLS };
+  private wind = new Wind();
+  private air = new Vector3(); // m/s, the speed of the air now
+  private time = 0; // s, since the last reset (the gusts depend on it)
 
   constructor(drone: AirplaneDrone = loadTrainerPlane()) {
     this.drone = drone;
@@ -88,7 +93,12 @@ export class AirplaneSimulation implements Simulation {
     return state;
   }
 
+  setWind(wind: Wind) {
+    this.wind = wind;
+  }
+
   reset() {
+    this.time = 0;
     this.airplane = this.onRunway();
     this.status = 'landed';
     this.pilot.reset(0);
@@ -120,6 +130,8 @@ export class AirplaneSimulation implements Simulation {
   }
 
   step(pressed: ReadonlySet<string>, dt: number) {
+    this.time += dt;
+    this.air = this.wind.at(this.time, this.airplane.position.y);
     const sticks = this.pilot.update(pressed, dt);
     if (this.assisted) {
       // The keys only ask for angles; the assist moves the ailerons and elevator
@@ -129,6 +141,7 @@ export class AirplaneSimulation implements Simulation {
         sticks.elevator / STICK_SCALE.elevator,
         dt,
         this.status !== 'flying',
+        this.airVelocity(),
       );
       this.protecting = help.protecting;
       this.controls = { ...sticks, aileron: help.aileron, elevator: help.elevator };
@@ -136,7 +149,7 @@ export class AirplaneSimulation implements Simulation {
       this.protecting = false;
       this.controls = sticks;
     }
-    const next = stepAirplane(this.plane, this.airplane, dt, this.controls);
+    const next = stepAirplane(this.plane, this.airplane, dt, this.controls, this.air);
     const ground = applyPlaneGround(next, this.status, dt);
     this.airplane = ground.state;
     this.status = ground.status;
@@ -148,9 +161,14 @@ export class AirplaneSimulation implements Simulation {
     updateAirplaneModel(this.airplaneModel, this.controls, dt);
   }
 
+  // The velocity of the airplane relative to the air (world frame).
+  private airVelocity(): Vector3 {
+    return this.airplane.velocity.clone().sub(this.air);
+  }
+
   // Angle of attack of the wing: the air comes from below the nose.
   private angleOfAttack(): number {
-    const velocityBody = bodyToWorld(this.airplane.orientation.clone().invert(), this.airplane.velocity);
+    const velocityBody = bodyToWorld(this.airplane.orientation.clone().invert(), this.airVelocity());
     if (velocityBody.length() < 1) return 0;
     return Math.atan2(-velocityBody.y, velocityBody.x);
   }
@@ -165,6 +183,7 @@ export class AirplaneSimulation implements Simulation {
       `Throttle: ${Math.round(this.controls.throttle * 100)}%`,
       `AoA:      ${radToDeg(alpha).toFixed(1)}°${stalling ? '  STALL!' : ''}${this.protecting ? '  (stall protection)' : ''}`,
       `Status:   ${STATUS_TEXT[this.status]}`,
+      ...windInfoLines(this.wind, this.air, this.airplane.velocity),
     ];
   }
 }
