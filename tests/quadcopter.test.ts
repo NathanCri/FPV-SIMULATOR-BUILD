@@ -11,7 +11,7 @@ import {
 import { quatFromAxisAngle } from '../src/physics/rotation';
 import { GRAVITY, PHYSICS_DT } from '../src/physics/constants';
 
-const quad = createRacingQuad();
+const quad = { ...createRacingQuad(), groundEffect: false }; // free space: no ground below
 const HOVER = hoverSpeed(quad);
 
 // Builds the four motor speeds: M1 front-left, M2 front-right,

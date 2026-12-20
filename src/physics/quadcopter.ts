@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import { GRAVITY } from './constants';
 import { boxInertia, stepRotation } from './rigidBody';
 import { bodyToWorld } from './rotation';
+import { rotorGroundGains } from './groundEffect';
 import { NO_WIND } from './wind';
 
 export interface QuadParams {
@@ -17,6 +18,8 @@ export interface QuadParams {
   motorPositions?: readonly Vector3[];
   linearDrag?: number; // N per (m/s): air drag proportional to the speed (rotors)
   quadraticDrag?: number; // N per (m/s)²: air drag proportional to the speed squared
+  propellerRadius?: number; // m, for the ground effect (default: 5 inch propellers)
+  groundEffect?: boolean; // false turns the ground effect off (default: on)
 }
 
 // X configuration, seen from above (+x forward, +z right):
@@ -71,9 +74,11 @@ export interface ThrustAndTorque {
 }
 
 // motorSpeeds: angular speed of each motor in rad/s, in the order M1..M4.
+// gains: the thrust of each motor is multiplied by this (the ground effect); default 1.
 export function thrustAndTorque(
   params: QuadParams,
   motorSpeeds: readonly number[],
+  gains?: readonly number[],
 ): ThrustAndTorque {
   const offset = params.armLength * Math.SQRT1_2; // motor position on x and z
   let totalThrust = 0;
@@ -81,7 +86,7 @@ export function thrustAndTorque(
 
   MOTORS.forEach((motor, i) => {
     const speed = motorSpeeds[i] ?? 0;
-    const thrust = params.thrustCoeff * speed * speed;
+    const thrust = params.thrustCoeff * speed * speed * (gains?.[i] ?? 1);
     totalThrust += thrust;
     // Torque of the thrust: r x F, with r = (x, 0, z) and F = (0, thrust, 0)
     const position = params.motorPositions?.[i];
@@ -120,7 +125,8 @@ export function stepQuad(
   dt: number,
   wind: Vector3 = NO_WIND, // m/s, the speed of the air (world frame)
 ): QuadState {
-  const { force, torque } = thrustAndTorque(params, motorSpeeds);
+  const gains = rotorGroundGains(params, state.position, state.orientation, state.velocity, wind);
+  const { force, torque } = thrustAndTorque(params, motorSpeeds, gains);
 
   // Translation: thrust is converted from the body frame to the world frame
   const acceleration = bodyToWorld(state.orientation, force).divideScalar(

@@ -4,7 +4,7 @@ import { createRacingMotor } from '../src/physics/motors';
 import { createRacingQuad, hoverSpeed } from '../src/physics/quadcopter';
 import { PHYSICS_DT } from '../src/physics/constants';
 
-const quad = createRacingQuad();
+const quad = { ...createRacingQuad(), groundEffect: false }; // free space: no ground below
 const motor = createRacingMotor();
 const HOVER = hoverSpeed(quad);
 

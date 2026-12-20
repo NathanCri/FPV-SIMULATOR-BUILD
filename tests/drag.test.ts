@@ -10,7 +10,7 @@ import {
 } from '../src/physics/quadcopter';
 import { GRAVITY, PHYSICS_DT } from '../src/physics/constants';
 
-const base = createRacingQuad();
+const base = { ...createRacingQuad(), groundEffect: false }; // free space: no ground below
 const HOVER = hoverSpeed(base);
 const HOVER_SPEEDS = [HOVER, HOVER, HOVER, HOVER];
 const MOTORS_OFF = [0, 0, 0, 0];

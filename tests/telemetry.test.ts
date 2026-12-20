@@ -113,10 +113,11 @@ describe('telemetry recorder', () => {
     const lines = recorder.toCsv().trim().split('\n');
     expect(lines.length).toBe(3);
     expect(lines[0]).toBe(
-      'time_s,altitude_m,speed_ms,ground_speed_ms,climb_rate_ms,roll_deg,pitch_deg,heading_deg,throttle',
+      'time_s,altitude_m,speed_ms,ground_speed_ms,climb_rate_ms,roll_deg,pitch_deg,heading_deg,throttle,voltage_v,current_a,drawn_mah,charge_pct,thrust_g',
     );
     const columns = (lines[1] ?? '').split(',');
-    expect(columns.length).toBe(9);
+    expect(columns.length).toBe(14);
+    expect(columns[9]).toBe(''); // no battery in this recording: empty columns
     expect(Number(columns[1])).toBeCloseTo(2.5, 3);
     expect(Number(columns[5])).toBeCloseTo(30, 1);
   });

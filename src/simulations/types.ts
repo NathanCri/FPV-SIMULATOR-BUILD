@@ -4,6 +4,8 @@ import type { AnalogSticks } from '../control/gamepad';
 import type { CameraConfig, CameraMode } from '../render/cameras';
 import type { QuadState } from '../physics/quadcopter';
 import type { Wind } from '../physics/wind';
+import type { BatteryReading } from '../physics/battery';
+import type { FlightStats } from '../telemetry/flightStats';
 
 // What the main loop needs to know about a vehicle (quad or airplane).
 // The physics, the keyboard and the 3D model of each vehicle are inside it.
@@ -22,6 +24,9 @@ export interface Simulation {
   readonly motorSpeeds: readonly number[]; // for the telemetry (any unit)
   readonly maxMotorSpeed: number; // value of motorSpeeds that means 100%
 
+  readonly batteryNow?: BatteryReading; // the battery (vehicles that have one)
+  readonly thrustG?: number; // g, thrust of the motors compared to the weight
+  readonly flightStats?: FlightStats; // the numbers of the whole flight
   takeImpact?(): number; // m/s, the hardest hit on the ground since the last call (then it goes back to 0)
   readonly modeLabel?: string; // short name of the flight mode for the OSD (ACRO, ANGLE)
   readonly preferredCamera?: CameraMode; // the camera that goes with the current mode, if there is one

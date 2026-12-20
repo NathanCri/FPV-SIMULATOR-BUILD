@@ -8,6 +8,7 @@ import { mix, mixAirmode } from './mixer';
 import { PRECISION_KEY, PRECISION_SCALE, Pilot, collectiveThrust, scaleSticks, sticksFromKeys } from './pilot';
 import { DEFAULT_RATE_PROFILE, RATE_PROFILES, stickToRate } from './rates';
 import type { RateProfile } from './rates';
+import { rotorGroundGains } from '../physics/groundEffect';
 import { createRacingMotor } from '../physics/motors';
 import { bodyToWorld } from '../physics/rotation';
 import type { QuadParams } from '../physics/quadcopter';
@@ -99,7 +100,11 @@ export class FlightController {
 
     const { orientation, omega } = vehicle.state;
     const tiltCos = bodyToWorld(orientation, BODY_UP).y;
-    const thrust = collectiveThrust(this.params, this.pilot.sticks.throttle, tiltCos);
+    // A centered stick holds the altitude, so the thrust the ground effect adds is taken
+    // away again (in acro the lever is the exact thrust and the ground effect is felt)
+    const gains = rotorGroundGains(this.params, vehicle.state.position, orientation, vehicle.state.velocity);
+    const groundGain = gains.reduce((sum, gain) => sum + gain, 0) / gains.length;
+    const thrust = collectiveThrust(this.params, this.pilot.sticks.throttle, tiltCos) / groundGain;
 
     const target = targetOrientation(
       this.pilot.rollAngle,

@@ -312,6 +312,15 @@ function frame(now: number) {
       recorder.record(
         simTime,
         flightData(sim.state, sim.motorSpeeds, sim.maxMotorSpeed, sim.groundOffset),
+        sim.batteryNow
+          ? {
+              voltage: sim.batteryNow.voltage,
+              current: sim.batteryNow.current,
+              drawnMah: sim.batteryNow.drawnMah,
+              charge: sim.batteryNow.charge,
+              thrustG: sim.thrustG ?? 0,
+            }
+          : undefined,
       );
       accumulator -= PHYSICS_DT;
     }
@@ -372,6 +381,9 @@ function frame(now: number) {
     throttle: data.throttle,
     mode: sim.modeLabel ?? 'FLY',
     aim: (Math.asin(Math.min(Math.max(look.y, -1), 1)) * 180) / Math.PI,
+    battery: sim.batteryNow,
+    airTime: sim.flightStats?.airTime,
+    blink: Math.floor(performance.now() / 500) % 2 === 0,
   });
   const fpvStyle = fpvView
     ? fpvLook(sim.state, sim.cameras.fpvTilt, camera.fov, cameraRig.effects, signal.glitch, signal.black)

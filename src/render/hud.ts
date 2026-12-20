@@ -20,6 +20,7 @@ interface GraphSpec {
   color: string;
   minSpan: number;
   values: (sample: TelemetrySample) => number;
+  needsBattery?: boolean; // drawn only for vehicles that have a battery
 }
 
 const GRAPHS: readonly GraphSpec[] = [
@@ -27,6 +28,8 @@ const GRAPHS: readonly GraphSpec[] = [
   { label: 'Speed', unit: 'm/s', color: '#fbbf24', minSpan: 2, values: (s) => s.speed },
   { label: 'Roll', unit: '°', color: '#f87171', minSpan: 20, values: (s) => radToDeg(s.roll) },
   { label: 'Pitch', unit: '°', color: '#60a5fa', minSpan: 20, values: (s) => radToDeg(s.pitch) },
+  { label: 'Battery', unit: 'V', color: '#a78bfa', minSpan: 2, values: (s) => s.voltage ?? 0, needsBattery: true },
+  { label: 'Current', unit: 'A', color: '#fb923c', minSpan: 20, values: (s) => s.current ?? 0, needsBattery: true },
 ];
 
 function makeCanvas(width: number, height: number, style: string): HTMLCanvasElement {
@@ -149,7 +152,8 @@ export class Hud {
     const now = last ? last.time : 0;
     const visible = samples.filter((s) => s.time >= now - GRAPH_SECONDS);
 
-    GRAPHS.forEach((graph, index) => {
+    const shown = GRAPHS.filter((graph) => !graph.needsBattery || last?.voltage !== undefined);
+    shown.forEach((graph, index) => {
       const top = 8 + index * (GRAPH_HEIGHT + 8);
       context.fillStyle = PANEL;
       context.fillRect(0, top, width, GRAPH_HEIGHT);
