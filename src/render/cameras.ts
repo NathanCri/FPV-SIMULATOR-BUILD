@@ -99,6 +99,12 @@ export function pitchAndRoll(state: QuadState): ChaseFollow {
   return { pitch: Math.asin(Math.min(Math.max(nose.y, -1), 1)), roll: Math.asin(Math.min(Math.max(-right.y, -1), 1)) };
 }
 
+// A camera on a gimbal looks where it is told, whatever the vehicle does (mouse look).
+export interface Gimbal {
+  yaw: number; // rad, like the heading: 0 = +x, positive = to the left
+  pitch: number; // rad, positive = looking up
+}
+
 // The pose a camera mode WANTS to have for the current state of the vehicle.
 // follow: the chase camera swings with the vehicle by this much (see ChaseFollow).
 // mount: what the soft mount of the FPV camera does right now (see cameraDynamics).
@@ -108,6 +114,7 @@ export function targetPose(
   config: CameraConfig = QUAD_CAMERAS,
   follow: ChaseFollow = NO_FOLLOW,
   mount: MountOffsets = NO_OFFSETS,
+  gimbal?: Gimbal,
 ): CameraPose {
   if (mode === 'chase') {
     // Follows the heading of the vehicle, and a part of its pitch and roll: when the nose
@@ -128,8 +135,12 @@ export function targetPose(
     // camera -> body: the camera axes (right, up, back) are the body axes
     // (right = +z, up = +y, back = -x), which is a turn of -90° around y.
     // Then it is tilted up around the body z axis, then the body turns.
-    const orientation = state.orientation
-      .clone()
+    // With a gimbal the camera does not follow the frame: it follows the yaw and pitch it is given (and
+    // never rolls), so the horizon stays level. The soft mount still moves it a little.
+    const base = gimbal
+      ? quatFromAxisAngle(Y_AXIS, gimbal.yaw).multiply(quatFromAxisAngle(Z_AXIS, gimbal.pitch - config.fpvTilt))
+      : state.orientation.clone();
+    const orientation = base
       .multiply(quatFromAxisAngle(X_AXIS, mount.roll))
       .multiply(quatFromAxisAngle(Z_AXIS, config.fpvTilt + mount.pitch))
       .multiply(quatFromAxisAngle(Y_AXIS, -Math.PI / 2));
@@ -155,6 +166,7 @@ export function targetPose(
 export interface CameraInputs {
   simDt?: number; // s of simulated time in this frame (0 when paused). Default: dt
   throttle?: number; // 0..1, average speed of the motors. Default 0
+  gimbal?: Gimbal; // the FPV camera looks where the mouse points (mouse look)
 }
 
 const MAX_CHASE_STRETCH = 6; // the chase camera is never farther than this many chase distances (only for extreme speeds)
@@ -229,7 +241,7 @@ export class CameraRig {
       roll: scale * this.config.chaseRollFollow * this.follow.roll,
     };
 
-    const target = targetPose(this.mode, state, this.config, swing, mount);
+    const target = targetPose(this.mode, state, this.config, swing, mount, inputs.gimbal);
     const rate =
       this.mode === 'chase' ? this.config.chaseRate : this.mode === 'fixed' ? FIXED_RATE : undefined;
     if (this.pose === undefined || rate === undefined) {

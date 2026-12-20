@@ -3,11 +3,13 @@ import { PHYSICS_DT } from './physics/constants';
 import { BUTTON_KEYS, isMoving, sticksFromAxes } from './control/gamepad';
 import { CameraRig } from './render/cameras';
 import { FpvPostProcess, NO_LOOK, fpvLook } from './render/fpvEffects';
+import { createCityModel } from './render/cityModel';
 import { Osd } from './render/osd';
 import { CRASH_SPEED, SignalLoss } from './render/signalLoss';
 import { Hud } from './render/hud';
 import { EditorPanel } from './editor/editorPanel';
 import { WIND_PRESETS, Wind } from './physics/wind';
+import { createCity } from './world/city';
 import { AirplaneSimulation } from './simulations/airplaneSimulation';
 import { createSimulation } from './simulations/factory';
 import { QuadSimulation } from './simulations/quadSimulation';
@@ -52,6 +54,7 @@ function downloadCsv() {
 // A new drone at the start, upright (the same as at the beginning). The video signal is left alone.
 function respawn() {
   sim.reset();
+  captureMouse(); // if the browser let go of the mouse during the crash, try to take it back
   simTime = 0;
   recorder.clear();
   cameraRig.reset(); // the swings of the old flight do not carry over
@@ -89,9 +92,27 @@ sun.position.set(5, 10, 3);
 scene.add(sun);
 
 // Ground: a grid with 1 m cells
-scene.add(new THREE.GridHelper(600, 600, 0x5a6a88, 0x2c3548));
+const grid = new THREE.GridHelper(600, 600, 0x5a6a88, 0x2c3548);
+scene.add(grid);
+
+// The sky: the old dark one for the airplane and its runway, a daylight one for the city
+// (with a soft light that fills the rooms of the buildings)
+const cityLight = new THREE.AmbientLight(0xffffff, 0.75);
+scene.add(cityLight);
+const NIGHT_SKY = new THREE.Color(0x1a2233);
+const DAY_SKY = new THREE.Color(0x9cc3e6);
+function applySky(city: boolean) {
+  const color = city ? DAY_SKY : NIGHT_SKY;
+  (scene.background as THREE.Color).copy(color);
+  scene.fog = new THREE.Fog(color.getHex(), city ? 60 : 40, city ? 300 : 260);
+  cityLight.visible = city;
+  grid.visible = !city; // the city has its own streets (a grid under them would flicker through)
+}
 
 // Posts around the field, so that the movement is easy to see
+// (the city replaces them for the quad; they are still there for the airplane)
+const posts = new THREE.Group();
+scene.add(posts);
 const postMaterial = new THREE.MeshLambertMaterial({ color: 0xe0a030 });
 let seed = 12345;
 function random(): number {
@@ -104,10 +125,18 @@ function addPost(minDistance: number, rangeDistance: number, maxHeight: number) 
   const angle = random() * Math.PI * 2;
   const distance = minDistance + random() * rangeDistance;
   post.position.set(Math.cos(angle) * distance, height / 2, Math.sin(angle) * distance);
-  scene.add(post);
+  posts.add(post);
 }
 for (let i = 0; i < 60; i++) addPost(8, 40, 4); // near the start (for the quad)
 for (let i = 0; i < 140; i++) addPost(50, 200, 8); // far away (for the airplane)
+
+// The city of the quad: buildings, trees, cars. The same boxes are drawn and hit.
+const city = createCity();
+const cityModel = createCityModel(city);
+scene.add(cityModel);
+for (const vehicle of simulations) vehicle.setWorld?.(city.world);
+posts.visible = sim.hasRunway;
+applySky(!sim.hasRunway);
 
 // Landing pad under the quad's starting point
 const pad = new THREE.Mesh(
@@ -142,6 +171,9 @@ function selectVehicle(index: number) {
   scene.add(sim.model);
   cameraRig.setConfig(sim.cameras);
   pad.visible = !sim.hasRunway;
+  cityModel.visible = !sim.hasRunway;
+  applySky(!sim.hasRunway);
+  posts.visible = sim.hasRunway;
   runway.visible = sim.hasRunway;
   resetSimulation();
 }
@@ -167,6 +199,7 @@ const editor = new EditorPanel(sim.drone, {
   onFly(drone) {
     const index = simulations.findIndex((s) => s.drone.type === drone.type);
     simulations[index] = createSimulation(drone);
+    simulations[index]?.setWorld?.(city.world); // a drone from the editor flies in the same city
     editor.close();
     selectVehicle(index);
   },
@@ -255,7 +288,10 @@ window.addEventListener('keydown', (event) => {
     paused = !paused;
   } else {
     sim.handleKey(event.code);
-    if (event.code === 'KeyM' && sim.preferredCamera) cameraRig.setMode(sim.preferredCamera);
+    if ((event.code === 'KeyM' || event.code === 'KeyL') && sim.preferredCamera) cameraRig.setMode(sim.preferredCamera);
+    // Mouse look: the mouse is captured when it is turned on (a key press is allowed to do that) and
+    // let go when it is turned off. If the browser refuses, a click on the picture does it.
+    if (event.code === 'KeyL' && sim.lookActive) renderer.domElement.requestPointerLock?.();
     if (event.code === 'KeyF') {
       simTime = 0;
       recorder.clear();
@@ -265,6 +301,47 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => {
   if (!typingInAField(event)) pressed.delete(event.code);
+});
+
+// ---- Mouse look: pointer lock ----
+// A click on the picture captures the mouse (when mouse look is on); [Esc] lets it go.
+const mouseCaptured = () => document.pointerLockElement === renderer.domElement;
+// The browser may refuse (it wants a click or a key press first): then the banner says what to do
+function captureMouse() {
+  if (!sim.lookActive || mouseCaptured() || editor.isOpen) return;
+  try {
+    const result: unknown = renderer.domElement.requestPointerLock?.();
+    if (result instanceof Promise) result.catch(() => undefined);
+  } catch {
+    // refused: a click on the picture does it
+  }
+}
+renderer.domElement.addEventListener('click', captureMouse);
+window.addEventListener('mousemove', (event) => {
+  if (mouseCaptured() && sim.lookActive) sim.lookMove?.(event.movementX, event.movementY);
+});
+// left button = fly toward where the camera looks, right button = backward
+let mouseButtons = { go: false, back: false };
+function sendMouseButtons() {
+  sim.setLookButtons?.(mouseButtons.go && mouseCaptured(), mouseButtons.back && mouseCaptured());
+}
+window.addEventListener('mousedown', (event) => {
+  if (!mouseCaptured()) return;
+  if (event.button === 0) mouseButtons.go = true;
+  if (event.button === 2) mouseButtons.back = true;
+  sendMouseButtons();
+});
+window.addEventListener('mouseup', (event) => {
+  if (event.button === 0) mouseButtons.go = false;
+  if (event.button === 2) mouseButtons.back = false;
+  sendMouseButtons();
+});
+window.addEventListener('contextmenu', (event) => {
+  if (mouseCaptured()) event.preventDefault(); // the right button is a control, not a menu
+});
+document.addEventListener('pointerlockchange', () => {
+  if (!mouseCaptured()) mouseButtons = { go: false, back: false };
+  sendMouseButtons();
 });
 window.addEventListener('blur', () => pressed.clear());
 
@@ -287,6 +364,15 @@ document.body.appendChild(partsPanel);
 function sign(value: number, decimals = 1): string {
   return (value >= 0 ? '+' : '') + value.toFixed(decimals);
 }
+
+// When the mouse look is on but the mouse is not captured, nothing the mouse does reaches the drone
+// (the browser lets go of it for many reasons). The banner says it, also in the FPV view.
+const mouseBanner = document.createElement('div');
+mouseBanner.style.cssText =
+  'position:fixed;left:0;right:0;top:62%;text-align:center;pointer-events:none;display:none;' +
+  'color:#ffd23a;font:bold 18px monospace;text-shadow:0 0 6px #000,0 0 3px #000;';
+mouseBanner.textContent = 'MOUSE FREE: CLICK THE PICTURE TO CAPTURE IT  ([Esc] frees it)';
+document.body.appendChild(mouseBanner);
 
 const hud = new Hud();
 const panelsShown = { chase: true, fpv: false }; // [H]: the text panel and the instruments, for each kind of view
@@ -329,10 +415,15 @@ function frame(now: number) {
     sim.updateModel(0);
   }
 
+  // Mouse look turned off (or another vehicle): let the mouse go
+  if (mouseCaptured() && !sim.lookActive) document.exitPointerLock();
+  mouseBanner.style.display = sim.lookActive && !mouseCaptured() && !editor.isOpen ? 'block' : 'none';
+  sendMouseButtons();
+
   // Camera: chase, FPV or fixed (switch with C). The vehicle is hidden in FPV.
   const motors = sim.motorSpeeds;
   const throttle = motors.length > 0 ? motors.reduce((a: number, b: number) => a + b, 0) / motors.length / sim.maxMotorSpeed : 0;
-  const pose = cameraRig.update(sim.state, elapsed, { simDt: simulated, throttle });
+  const pose = cameraRig.update(sim.state, elapsed, { simDt: simulated, throttle, gimbal: sim.lookAim });
   camera.position.copy(pose.position);
   camera.quaternion.copy(pose.orientation);
   if (camera.fov !== pose.fov) {
@@ -340,7 +431,9 @@ function frame(now: number) {
     camera.updateProjectionMatrix();
   }
   const fpvView = cameraRig.mode === 'fpv';
-  sim.model.visible = !fpvView;
+  // The airplane is hidden in its own FPV view; the quad shows its front arms and propellers at the edges
+  sim.setFpvView?.(fpvView);
+  sim.model.visible = !fpvView || sim.setFpvView !== undefined;
 
   // The signal of the FPV video is lost after a crash
   const impact = sim.takeImpact?.() ?? 0;
@@ -363,6 +456,7 @@ function frame(now: number) {
     `Climb:    ${sign(data.climbRate)} m/s\n` +
     `Roll ${sign(radToDeg(data.roll))}°  Pitch ${sign(radToDeg(data.pitch))}°  Heading ${sign(radToDeg(data.heading), 0)}°\n` +
     sim.infoLines().join('\n') +
+    (sim.lookActive && !mouseCaptured() ? '\nMouse look is on: CLICK on the picture to capture the mouse ([Esc] lets it go)' : '') +
     `\nTime:     ${simTime.toFixed(1)} s\n\n` +
     sim.help.join('\n') +
     '\n[C] camera  [K] camera look  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle  [N] wind';
@@ -380,6 +474,9 @@ function frame(now: number) {
     altitude: data.altitude,
     throttle: data.throttle,
     mode: sim.modeLabel ?? 'FLY',
+    fov: sim.hasRunway ? undefined : (2 * Math.atan(Math.tan((pose.fov * Math.PI) / 360) * camera.aspect) * 180) / Math.PI,
+    tilt: (sim.cameras.fpvTilt * 180) / Math.PI,
+    sticks: sim.stickDisplay,
     aim: (Math.asin(Math.min(Math.max(look.y, -1), 1)) * 180) / Math.PI,
     battery: sim.batteryNow,
     airTime: sim.flightStats?.airTime,

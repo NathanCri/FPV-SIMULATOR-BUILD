@@ -1,11 +1,20 @@
 import type { Group } from 'three';
 import type { Drone } from '../drones/schema';
 import type { AnalogSticks } from '../control/gamepad';
-import type { CameraConfig, CameraMode } from '../render/cameras';
+import type { CameraConfig, CameraMode, Gimbal } from '../render/cameras';
 import type { QuadState } from '../physics/quadcopter';
 import type { Wind } from '../physics/wind';
+import type { World } from '../world/collision';
 import type { BatteryReading } from '../physics/battery';
 import type { FlightStats } from '../telemetry/flightStats';
+
+// The two sticks of a radio as the OSD draws them: each value -1..1, x to the right, y UP.
+export interface StickDisplay {
+  leftX: number; // yaw (right = turn right)
+  leftY: number; // throttle (up = more)
+  rightX: number; // roll (right = bank right)
+  rightY: number; // pitch (up = nose down, fly forward)
+}
 
 // What the main loop needs to know about a vehicle (quad or airplane).
 // The physics, the keyboard and the 3D model of each vehicle are inside it.
@@ -30,7 +39,14 @@ export interface Simulation {
   takeImpact?(): number; // m/s, the hardest hit on the ground since the last call (then it goes back to 0)
   readonly modeLabel?: string; // short name of the flight mode for the OSD (ACRO, ANGLE)
   readonly preferredCamera?: CameraMode; // the camera that goes with the current mode, if there is one
+  readonly stickDisplay?: StickDisplay; // where the sticks are (for the picture of the sticks in the OSD)
+  setFpvView?(on: boolean): void; // the FPV camera is the view: show only what that camera sees of the vehicle
+  readonly lookActive?: boolean; // mouse look is on
+  readonly lookAim?: Gimbal; // where the mouse points (yaw and pitch)
+  lookMove?(dx: number, dy: number): void; // the mouse moved (pixels)
+  setLookButtons?(go: boolean, back: boolean): void; // left button = fly toward the aim, right = backward
   setAnalog?(sticks: AnalogSticks | undefined): void; // game controller sticks (vehicles that support them)
+  setWorld?(world: World): void; // the things the vehicle can hit (buildings, trees...); without it only the ground is there
   setWind(wind: Wind): void; // the air this vehicle flies in (the same one for all, set by main)
   reset(): void;
   handleKey(code: string): void; // keys that only this vehicle uses

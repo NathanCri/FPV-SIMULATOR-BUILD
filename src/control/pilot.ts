@@ -52,6 +52,7 @@ function moveToward(current: number, target: number, maxStep: number): number {
 // target heading.
 export class Pilot {
   sticks: Sticks = { throttle: 0, roll: 0, pitch: 0, yaw: 0 };
+  maxTilt = MAX_TILT; // rad, the tilt of a full stick (mouse look uses much more: it is for going fast)
   heading = 0; // rad, around the world +y axis
 
   update(raw: Sticks, dt: number) {
@@ -72,11 +73,11 @@ export class Pilot {
   }
 
   get rollAngle(): number {
-    return this.sticks.roll * MAX_TILT;
+    return this.sticks.roll * this.maxTilt;
   }
 
   get pitchAngle(): number {
-    return this.sticks.pitch * MAX_TILT;
+    return this.sticks.pitch * this.maxTilt;
   }
 
   reset() {
@@ -92,8 +93,9 @@ export function collectiveThrust(
   params: QuadParams,
   throttleStick: number,
   tiltCos: number,
+  minTiltCos = MIN_TILT_COS, // the thrust is never more than 1 / this times the hover thrust
 ): number {
   const weight = params.mass * GRAVITY;
   const wanted = weight * (1 + THROTTLE_RANGE * throttleStick);
-  return wanted / Math.max(tiltCos, MIN_TILT_COS);
+  return wanted / Math.max(tiltCos, minTiltCos);
 }

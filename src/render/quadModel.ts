@@ -5,6 +5,7 @@ import type { QuadParams } from '../physics/quadcopter';
 export interface QuadModel {
   group: THREE.Group;
   propellers: THREE.Group[]; // M1..M4
+  fpvParts: ReadonlySet<THREE.Object3D>; // what the FPV camera sees of its own drone: the front arms, motors, propellers and LEDs
 }
 
 const PROP_RADIUS = 0.063; // m, a 5 inch propeller
@@ -40,6 +41,8 @@ export function createQuadModel(params: QuadParams): QuadModel {
   nose.position.x = 0.07;
   group.add(nose);
 
+  const led = new THREE.MeshBasicMaterial({ color: 0x39ff6a }); // the green LEDs on the front arms
+  const fpvParts = new Set<THREE.Object3D>();
   const propellers: THREE.Group[] = [];
   MOTORS.forEach((motor) => {
     const mx = motor.x * offset;
@@ -53,11 +56,21 @@ export function createQuadModel(params: QuadParams): QuadModel {
     arm.position.set(mx / 2, 0, mz / 2);
     arm.rotation.y = Math.atan2(-mz, mx);
     group.add(arm);
+    if (motor.x > 0) fpvParts.add(arm);
 
     // Motor
     const can = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.022, 16), metal);
     can.position.set(mx, 0.012, mz);
     group.add(can);
+    if (motor.x > 0) {
+      fpvParts.add(can);
+      // an LED strip on the arm, a bit before the motor
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.004, 0.006), led);
+      strip.position.set(mx * 0.62, 0.006, mz * 0.62);
+      strip.rotation.y = Math.atan2(-mz, mx);
+      group.add(strip);
+      fpvParts.add(strip);
+    }
 
     // Propeller with 3 blades
     const propeller = new THREE.Group();
@@ -72,9 +85,16 @@ export function createQuadModel(params: QuadParams): QuadModel {
     }
     group.add(propeller);
     propellers.push(propeller);
+    if (motor.x > 0) fpvParts.add(propeller);
   });
 
-  return { group, propellers };
+  return { group, propellers, fpvParts };
+}
+
+// In the FPV view only the parts that a camera on the frame would see are drawn (the front arms and
+// propellers show at the edges of the picture, like on a real quad); in the other views, all of them.
+export function showFpvParts(model: QuadModel, fpv: boolean) {
+  for (const child of model.group.children) child.visible = !fpv || model.fpvParts.has(child);
 }
 
 // Spins the propellers according to the motor speeds. The reaction torque of

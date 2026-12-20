@@ -15,6 +15,7 @@ export interface FpvLook {
   zoomBlur: number; // fraction of the radius the picture grows during one exposure (speed)
   vignette: number; // 0..1
   aberration: number; // 0..~0.01
+  softness: number; // 0..~0.006, how out of focus the edges of the lens are (the center stays sharp)
   glitch: number; // 0..1
   black: number; // 0..1
 }
@@ -26,6 +27,7 @@ export const NO_LOOK: FpvLook = {
   zoomBlur: 0,
   vignette: 0,
   aberration: 0,
+  softness: 0,
   glitch: 0,
   black: 0,
 };
@@ -69,7 +71,8 @@ export function fpvLook(
     rollBlur: clamp(scale * SHUTTER * aroundView, MAX_ROLL),
     zoomBlur: scale * MAX_ZOOM * speed,
     vignette: 0.55 * Math.min(scale, 1.2),
-    aberration: 0.006 * Math.min(scale, 1.5),
+    aberration: 0.009 * Math.min(scale, 1.5),
+    softness: 0.0028 * Math.min(scale, 1.2),
     glitch,
     black,
   };
@@ -93,6 +96,7 @@ uniform float rollBlur;
 uniform float zoomBlur;
 uniform float vignette;
 uniform float aberration;
+uniform float softness;
 uniform float glitch;
 uniform float black;
 varying vec2 vUv;
@@ -131,6 +135,10 @@ void main() {
     float t = float(i) / float(TAPS - 1) - 0.5;
     vec2 s = rotate(q * vec2(aspect, 1.0), rollBlur * t) / vec2(aspect, 1.0);
     s = s * (1.0 + zoomBlur * t) + pan * t;
+    // A cheap lens is sharp in the middle and soft at the edges: every tap also moves around a small
+    // circle, as far as the edge is far (the points of the circle are spread by the golden angle)
+    float k = float(i);
+    s += vec2(cos(k * 2.39996), sin(k * 2.39996)) * sqrt((k + 0.5) / float(TAPS)) * softness * r2 * r2;
     vec2 d = s * aberration * 1.5;
     vec3 c;
     c.r = texture2D(tDiffuse, clamp(vec2(0.5) + s + d, 0.001, 0.999)).r;
@@ -186,6 +194,7 @@ export class FpvPostProcess {
         zoomBlur: { value: 0 },
         vignette: { value: 0 },
         aberration: { value: 0 },
+        softness: { value: 0 },
         glitch: { value: 0 },
         black: { value: 0 },
       },
@@ -212,6 +221,7 @@ export class FpvPostProcess {
     u.zoomBlur!.value = look.zoomBlur;
     u.vignette!.value = look.vignette;
     u.aberration!.value = look.aberration;
+    u.softness!.value = look.softness;
     u.glitch!.value = look.glitch;
     u.black!.value = look.black;
     this.renderer.setRenderTarget(this.target);

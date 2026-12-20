@@ -38,3 +38,17 @@ export function stickToRate(rateAxis: RateAxis, stick: number): number {
   const s = Math.min(Math.max(stick, -1), 1);
   return rateAxis.center * s + (rateAxis.max - rateAxis.center) * s ** 3;
 }
+
+// The opposite of stickToRate: the stick position (-1..1) that gives this turning speed. It is for the picture of the
+// sticks on the screen when the mouse (not a stick) asks for the speed: 100 °/s looks like a stick moved a lot, not a hair.
+export function rateToStick(rateAxis: RateAxis, rate: number): number {
+  if (Math.abs(rate) >= rateAxis.max) return Math.sign(rate);
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 40; i++) {
+    const middle = (low + high) / 2;
+    if (stickToRate(rateAxis, middle) < Math.abs(rate)) low = middle;
+    else high = middle;
+  }
+  return Math.sign(rate) * (low + high) / 2;
+}

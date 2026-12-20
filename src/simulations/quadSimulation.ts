@@ -15,15 +15,20 @@ import { quadParamsFromDrone } from '../parts/build';
 import type { QuadParams } from '../physics/quadcopter';
 import type { Vehicle } from '../physics/vehicle';
 import { QUAD_CAMERAS } from '../render/cameras';
-import { createQuadModel, spinPropellers } from '../render/quadModel';
+import { createQuadModel, showFpvParts, spinPropellers } from '../render/quadModel';
 import { Wind } from '../physics/wind';
+import { EMPTY_WORLD, applyWorld } from '../world/collision';
+import type { World } from '../world/collision';
 import type { AnalogSticks } from '../control/gamepad';
 import type { CameraMode } from '../render/cameras';
 import { windInfoLines } from './windInfo';
-import type { Simulation } from './types';
+import type { Simulation, StickDisplay } from './types';
+
+const TILT_STEP = (5 * Math.PI) / 180;
+const MAX_CAMERA_TILT = (60 * Math.PI) / 180;
 
 export class QuadSimulation implements Simulation {
-  readonly cameras = QUAD_CAMERAS;
+  readonly cameras = { ...QUAD_CAMERAS }; // our own copy: [,] and [.] tilt this camera
   readonly groundOffset = GROUND_CLEARANCE;
   readonly hasRunway = false;
   readonly controlKeys = [
@@ -43,6 +48,7 @@ export class QuadSimulation implements Simulation {
   private vehicle: Vehicle = this.newVehicle();
   private wind = new Wind();
   private air = new Vector3(); // m/s, the speed of the air now
+  private world: World = EMPTY_WORLD; // buildings, trees, cars...: what it can hit besides the ground
   private time = 0; // s, since the last reset (the gusts depend on it)
   private impact = 0; // m/s, hardest landing since takeImpact()
   batteryEnabled = BATTERY_ENABLED; // false: the motors never run out of power and no battery is shown
@@ -62,8 +68,22 @@ export class QuadSimulation implements Simulation {
     this.quadModel = createQuadModel(this.params);
   }
 
+  // The sticks as a radio shows them (y up): pushing the pitch stick forward is nose down
+  get stickDisplay(): StickDisplay {
+    const sticks = this.flight.shownSticks;
+    return { leftX: -sticks.yaw, leftY: sticks.throttle, rightX: sticks.roll, rightY: -sticks.pitch };
+  }
+
+  private fpvView = false;
+  setFpvView(on: boolean) {
+    if (on === this.fpvView) return;
+    this.fpvView = on;
+    showFpvParts(this.quadModel, on);
+  }
+
   get title(): string {
-    const mode = this.flight.mode === 'acro' ? `acro mode (${this.flight.rates.name} rates)` : 'angle mode';
+    const acro = `acro mode (${this.flight.rates.name} rates)${this.flight.look ? ' with the mouse' : ''}`;
+    const mode = this.flight.mode === 'acro' ? acro : this.flight.look ? 'mouse look' : 'angle mode';
     return `quadcopter: ${this.name}, ${mode}`;
   }
 
@@ -73,13 +93,23 @@ export class QuadSimulation implements Simulation {
       return [
         '[W/S] throttle up/down   [Shift] full throttle   [A/D] yaw',
         '[Arrows] pitch and roll speed (a short tap = a small turn)   [X] precision (hold)',
-        '[M] angle mode (levels itself)   [G] rates',
+        '[M] angle mode (levels itself)   [G] rates   [,] [.] camera tilt',
+        ...(this.flight.look
+          ? ['Mouse: turns the drone (click the picture first)   [Left button] full throttle   [L] mouse off']
+          : ['[L] mouse turns the drone']),
+      ];
+    }
+    if (this.flight.look) {
+      return [
+        'Mouse: aim the camera (click the picture first)   [Left button] fly toward the aim   [Right button] backward',
+        '[W/S] climb/descend   [A/D] turn the aim   [Arrows] bank and fly   [X] fine aim (hold)',
+        '[L] mouse look off   [M] acro mode',
       ];
     }
     return [
       '[W/S] climb/descend   [A/D] turn left/right',
       '[Arrows] fly forward/back, bank left/right   [X] precision (hold)',
-      '[M] acro mode',
+      '[M] acro mode   [L] mouse look   [,] [.] camera tilt',
     ];
   }
 
@@ -90,13 +120,33 @@ export class QuadSimulation implements Simulation {
   }
 
   get modeLabel(): string {
-    const mode = this.flight.mode === 'acro' ? 'ACRO' : 'ANGLE';
+    const mode = this.flight.mode === 'acro' ? (this.flight.look ? 'ACRO MOUSE' : 'ACRO') : this.flight.look ? 'LOOK' : 'ANGLE';
     return this.flight.precision ? `${mode} PRECISION` : mode;
   }
 
   // In acro the picture of the real thing is the FPV camera: main switches to it when the mode changes
   get preferredCamera(): CameraMode | undefined {
-    return this.flight.mode === 'acro' ? 'fpv' : undefined;
+    return this.flight.mode === 'acro' || this.flight.look ? 'fpv' : undefined;
+  }
+
+  // ---- Mouse look: main passes the mouse; the camera uses the aim ----
+  get lookActive(): boolean {
+    return this.flight.look !== undefined;
+  }
+
+  // Where the camera gimbal points: only in angle mode (in acro the camera is fixed to the drone)
+  get lookAim() {
+    return this.flight.mode === 'angle' ? this.flight.look?.aim : undefined;
+  }
+
+  lookMove(dx: number, dy: number) {
+    this.flight.look?.turn(dx, dy, this.flight.precision ? 0.4 : 1);
+  }
+
+  setLookButtons(go: boolean, back: boolean) {
+    if (!this.flight.look) return;
+    this.flight.look.go = go;
+    this.flight.look.back = back;
   }
 
   // Sticks of a game controller (undefined = use the keyboard)
@@ -136,6 +186,10 @@ export class QuadSimulation implements Simulation {
     return vehicle;
   }
 
+  setWorld(world: World) {
+    this.world = world;
+  }
+
   setWind(wind: Wind) {
     this.wind = wind;
   }
@@ -154,7 +208,16 @@ export class QuadSimulation implements Simulation {
   // [M] angle/acro, [G] rates
   handleKey(code: string) {
     if (code === 'KeyM') this.flight.toggleMode(this.vehicle);
+    else if (code === 'KeyL') this.flight.toggleLook(this.vehicle);
     else if (code === 'KeyG') this.flight.nextRates();
+    else if (code === 'Comma') this.tiltCamera(-TILT_STEP);
+    else if (code === 'Period') this.tiltCamera(TILT_STEP);
+  }
+
+  // [,] and [.]: the FPV camera on the frame points lower or higher (real ones are set between 0° and 60°)
+  private tiltCamera(step: number) {
+    const tilt = Math.min(Math.max(this.cameras.fpvTilt + step, 0), MAX_CAMERA_TILT);
+    this.cameras.fpvTilt = tilt;
   }
 
   // Where the FPV camera is looking, compared to the horizon (the camera is tilted up on the frame)
@@ -180,7 +243,10 @@ export class QuadSimulation implements Simulation {
     if (next.state.position.y <= GROUND_CLEARANCE && next.state.velocity.y < 0) {
       this.impact = Math.max(this.impact, -next.state.velocity.y);
     }
-    this.vehicle = { ...next, state: applyGround(next.state, dt) };
+    // Buildings, trees and cars first, then the ground. A hit on anything counts as a crash.
+    const contact = applyWorld(next.state, this.world, dt);
+    this.impact = Math.max(this.impact, contact.impact);
+    this.vehicle = { ...next, state: applyGround(contact.state, dt) };
     this.stats.update(this.vehicle.state, this.vehicle.state.position.y - GROUND_CLEARANCE, this.thrustG, dt, this.batteryNow);
   }
 
@@ -197,6 +263,15 @@ export class QuadSimulation implements Simulation {
     const lines = [`Motors:   ${percent}`];
     if (this.flight.precision) lines.push('Precision: on (sticks half way)');
     if (this.flight.mode === 'acro') lines.push(`Throttle: ${Math.round(100 * this.flight.acro.level)}%  (Shift = full)`);
+    const look = this.flight.look;
+    if (look && this.flight.mode === 'acro') {
+      lines.push(`Mouse:    turns the drone${look.go ? '  FULL THROTTLE' : ''}`);
+    } else if (look) {
+      const yaw = Math.round((look.aim.yaw * 180) / Math.PI);
+      const pitch = Math.round((look.aim.pitch * 180) / Math.PI);
+      const sideways = yaw === 0 ? 'ahead' : `${Math.abs(yaw)}° ${yaw > 0 ? 'left' : 'right'}`;
+      lines.push(`Mouse look: ${sideways}, ${Math.abs(pitch)}° ${pitch < 0 ? 'down' : 'up'}${look.go ? '  GOING' : look.back ? '  BACK' : ''}`);
+    }
     const turn = this.flight.rates;
     if (this.flight.mode === 'acro') {
       lines.push(`Rates:    ${turn.name}, max ${Math.round((turn.pitch.max * 180) / Math.PI)} °/s`);
