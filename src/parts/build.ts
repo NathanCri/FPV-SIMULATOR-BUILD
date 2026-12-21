@@ -6,6 +6,7 @@ import type { AirplaneDrone, QuadDrone, SurfaceSpec } from '../drones/schema';
 import { createTrainerAirfoil } from '../physics/aerodynamics';
 import type { AirplaneParams, Panel, Propulsion } from '../physics/airplane';
 import { MOTOR_COUNT } from '../physics/quadcopter';
+import { DEFAULT_PROPELLER_PITCH } from '../physics/propellerInflow';
 import type { QuadParams } from '../physics/quadcopter';
 
 // From a list of PARTS to the numbers the physics uses.
@@ -46,13 +47,20 @@ export function createRacingQuadFromParts(base: QuadBase): QuadParams {
   return buildQuad(loadRacingQuad().parts, base);
 }
 
+// The area (m²) that the parts show to the air, the average of the front and the side views.
+// (The parts are boxes, and one that hides behind another still counts.)
+export function frontArea(parts: readonly Part[]): number {
+  return parts.reduce((sum, { size }) => sum + (size.y * (size.x + size.z)) / 2, 0);
+}
+
 // A quad drone (the content of a JSON file) as the numbers the physics uses.
 export function quadParamsFromDrone(drone: QuadDrone): QuadParams {
   return buildQuad(drone.parts, {
     thrustCoeff: drone.thrustCoeff,
     torqueCoeff: drone.torqueCoeff,
     linearDrag: drone.linearDrag,
-    quadraticDrag: drone.quadraticDrag,
+    quadraticDrag: drone.quadraticDrag * (frontArea(drone.parts) / frontArea(loadRacingQuad().parts)),
+    propellerPitch: DEFAULT_PROPELLER_PITCH,
   });
 }
 

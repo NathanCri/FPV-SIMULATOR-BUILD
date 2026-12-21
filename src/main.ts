@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { PHYSICS_DT } from './physics/constants';
-import { BUTTON_KEYS, isMoving, sticksFromAxes } from './control/gamepad';
+import { BUTTON_KEYS, isMoving } from './control/gamepad';
+import { loadControllerConfig, saveControllerConfig, sticksFromPad } from './control/controllerConfig';
+import type { ControllerConfig } from './control/controllerConfig';
+import { ControllerWizard } from './control/controllerWizard';
 import { CameraRig } from './render/cameras';
 import { FpvPostProcess, NO_LOOK, fpvLook } from './render/fpvEffects';
 import { createCityModel } from './render/cityModel';
 import { Osd } from './render/osd';
+import { DAY_LIGHT, nextVision, sceneLight, visionLabel } from './render/vision';
+import type { VisionMode } from './render/vision';
 import { CRASH_SPEED, SignalLoss } from './render/signalLoss';
 import { Hud } from './render/hud';
 import { EditorPanel } from './editor/editorPanel';
@@ -25,6 +30,9 @@ import {
 } from './units';
 
 // ---- Vehicles: [V] switches between them ----
+QuadSimulation.radioControlsByDefault = true; // [W/S] throttle, [A/D] yaw, arrows and mouse pitch / roll ([J] switches)
+QuadSimulation.armingRequired = true; // the motors start stopped: [Space] arms them
+QuadSimulation.acroByDefault = false; // the drone starts in angle mode (it levels itself); [1] is acro, [3] horizon, [4] position hold
 const simulations: Simulation[] = [new QuadSimulation(), new AirplaneSimulation()];
 let current = 0;
 let sim: Simulation = simulations[0] as Simulation;
@@ -86,8 +94,9 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1a2233);
 scene.fog = new THREE.Fog(0x1a2233, 40, 260);
 
-scene.add(new THREE.HemisphereLight(0xdde8ff, 0x303848, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+const hemisphere = new THREE.HemisphereLight(0xdde8ff, 0x303848, DAY_LIGHT.hemisphere);
+scene.add(hemisphere);
+const sun = new THREE.DirectionalLight(0xffffff, DAY_LIGHT.sun);
 sun.position.set(5, 10, 3);
 scene.add(sun);
 
@@ -97,16 +106,37 @@ scene.add(grid);
 
 // The sky: the old dark one for the airplane and its runway, a daylight one for the city
 // (with a soft light that fills the rooms of the buildings)
-const cityLight = new THREE.AmbientLight(0xffffff, 0.75);
+const cityLight = new THREE.AmbientLight(0xffffff, DAY_LIGHT.ambient);
 scene.add(cityLight);
 const NIGHT_SKY = new THREE.Color(0x1a2233);
 const DAY_SKY = new THREE.Color(0x9cc3e6);
+let skyScale = 1; // the night vision camera sees a dark world (see vision.ts)
 function applySky(city: boolean) {
-  const color = city ? DAY_SKY : NIGHT_SKY;
+  const color = (city ? DAY_SKY : NIGHT_SKY).clone().multiplyScalar(skyScale);
   (scene.background as THREE.Color).copy(color);
   scene.fog = new THREE.Fog(color.getHex(), city ? 60 : 40, city ? 300 : 260);
   cityLight.visible = city;
   grid.visible = !city; // the city has its own streets (a grid under them would flicker through)
+}
+
+// The vision mode of the FPV camera: [7] day, [8] night, [9] thermal, [V] the next one. Night makes the world dark
+// (the camera brings the light up again), but only in the FPV picture.
+let vision: VisionMode = 'day';
+let appliedLight: VisionMode = 'day';
+function applyLight(mode: VisionMode) {
+  if (mode === appliedLight) return;
+  appliedLight = mode;
+  const light = sceneLight(mode);
+  skyScale = light.sky;
+  hemisphere.intensity = light.hemisphere;
+  sun.intensity = light.sun;
+  cityLight.intensity = light.ambient;
+  applySky(!sim.hasRunway);
+}
+// A key for the vision: the picture is the FPV one, so it goes there
+function setVision(mode: VisionMode) {
+  vision = mode;
+  cameraRig.setMode('fpv');
 }
 
 // Posts around the field, so that the movement is easy to see
@@ -212,19 +242,54 @@ const editor = new EditorPanel(sim.drone, {
 let padActive = false; // true once a stick has been moved; a flying key gives the control back to the keyboard
 const padButtons: boolean[] = [];
 
+let controller: ControllerConfig = loadControllerConfig();
+let wizard: ControllerWizard | undefined; // the setup screen of the controller ([Y]), when it is open
+const wizardText = document.createElement('div');
+wizardText.style.cssText =
+  'position:fixed;left:0;right:0;top:18%;text-align:center;pointer-events:none;display:none;padding:14px;' +
+  'color:#fff;background:rgba(0,0,0,0.7);font:bold 20px monospace;white-space:pre-wrap;';
+document.body.appendChild(wizardText);
+
+function showWizard() {
+  wizardText.style.display = wizard ? 'block' : 'none';
+  if (wizard) wizardText.textContent = `CONTROLLER SETUP   ([Esc] cancels)\n\n${wizard.message}`;
+}
+
+// The arm button or switch of the controller: a button arms and disarms with each press, a switch is armed while it is on
+let armWasPressed = false;
+function armFromPad(buttons: readonly GamepadButton[]) {
+  const binding = controller.arm;
+  if (!binding || sim.armed === undefined) return; // (the airplane has no arming)
+  const down = buttons[binding.button]?.pressed === true;
+  const armed = sim.armed;
+  if (binding.kind === 'button') {
+    if (down && !armWasPressed) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+  } else if (armed !== undefined && down !== armed && down !== armWasPressed) {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); // the switch changed: the drone follows it
+  }
+  armWasPressed = down;
+}
+
 function pollGamepad() {
   const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
   const pad = pads.find((p): p is Gamepad => p !== null && p.connected);
   if (!pad) {
     padActive = false;
+  } else if (wizard) {
+    // the setup screen reads the controller; the drone gets nothing meanwhile
+    wizard.feed(pad.axes, pad.buttons.map((b) => b.pressed), performance.now() / 1000);
+    showWizard();
+    for (const vehicle of simulations) vehicle.setAnalog?.(undefined);
+    return;
   } else {
-    const sticks = sticksFromAxes(pad.axes);
+    const sticks = sticksFromPad(pad.axes, controller);
     if (isMoving(sticks)) padActive = true;
+    armFromPad(pad.buttons);
     pad.buttons.forEach((button, index) => {
       const wasPressed = padButtons[index] === true;
       padButtons[index] = button.pressed;
       const code = BUTTON_KEYS[index];
-      if (button.pressed && !wasPressed && code) {
+      if (button.pressed && !wasPressed && code && index !== controller.arm?.button) {
         window.dispatchEvent(new KeyboardEvent('keydown', { code }));
       }
     });
@@ -248,6 +313,28 @@ function typingInAField(event: KeyboardEvent): boolean {
 
 window.addEventListener('keydown', (event) => {
   if (typingInAField(event)) return;
+  // [Y]: the setup screen of the radio / game controller (which stick is which, the ends, the arm button)
+  if (wizard) {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (event.code === 'Escape') wizard = undefined;
+    else if (wizard.step === 'kind' && (event.code === 'KeyY' || event.code === 'KeyN')) wizard.answerKind(event.code === 'KeyY', performance.now() / 1000);
+    else if (wizard.step === 'arm' && event.code === 'KeyS') wizard.skipArm();
+    else if (wizard.step === 'done' && (event.code === 'KeyY' || event.code === 'Enter')) {
+      if (wizard.config) {
+        controller = wizard.config;
+        saveControllerConfig(controller);
+      }
+      wizard = undefined;
+    }
+    showWizard();
+    return;
+  }
+  if (event.code === 'KeyY') {
+    wizard = new ControllerWizard();
+    showWizard();
+    return;
+  }
   if (event.code === 'KeyB') {
     if (editor.isOpen) editor.close();
     else editor.open(sim.drone);
@@ -257,15 +344,23 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Escape') editor.close();
     return; // the vehicle does not move while you edit it
   }
-  if (CONTROL_KEYS.has(event.code) || event.code === 'Space') {
+  if (CONTROL_KEYS.has(event.code) || event.code === 'Space' || event.code === 'Tab') {
     event.preventDefault(); // stops the arrows and space from scrolling the page
   }
   if (CONTROL_KEYS.has(event.code)) padActive = false; // a key was pressed: the keyboard flies again
   if (event.repeat) return;
   if (event.code === 'KeyR') {
     resetSimulation();
-  } else if (event.code === 'KeyV') {
+  } else if (event.code === 'Tab') {
     selectVehicle((current + 1) % simulations.length);
+  } else if (event.code === 'KeyV') {
+    setVision(nextVision(vision));
+  } else if (event.code === 'Digit7') {
+    setVision('day');
+  } else if (event.code === 'Digit8') {
+    setVision('night');
+  } else if (event.code === 'Digit9') {
+    setVision('thermal');
   } else if (event.code === 'KeyC') {
     cameraRig.nextMode();
   } else if (event.code === 'KeyK') {
@@ -273,7 +368,7 @@ window.addEventListener('keydown', (event) => {
   } else if (event.code === 'KeyH') {
     // the instruments of the chase and the FPV views are hidden or shown separately
     const view = cameraRig.mode === 'fpv' ? 'fpv' : 'chase';
-    panelsShown[view] = !panelsShown[view];
+    panelsShown[view] = NEXT_PANEL[panelsShown[view]];
   } else if (event.code === 'KeyE') {
     downloadCsv();
   } else if (event.code === 'KeyN') {
@@ -284,14 +379,15 @@ window.addEventListener('keydown', (event) => {
     for (const vehicle of simulations) vehicle.setWind(wind);
   } else if (event.code === 'KeyP') {
     partsPanel.style.display = partsPanel.style.display === 'none' ? 'block' : 'none';
-  } else if (event.code === 'Space') {
-    paused = !paused;
+  } else if (event.code === 'KeyO' || event.code === 'Escape') {
+    paused = !paused; // (with the mouse captured the browser takes the first [Esc] to free it)
   } else {
     sim.handleKey(event.code);
-    if ((event.code === 'KeyM' || event.code === 'KeyL') && sim.preferredCamera) cameraRig.setMode(sim.preferredCamera);
+    if (['KeyM', 'KeyL', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code) && sim.preferredCamera) cameraRig.setMode(sim.preferredCamera);
     // Mouse look: the mouse is captured when it is turned on (a key press is allowed to do that) and
     // let go when it is turned off. If the browser refuses, a click on the picture does it.
     if (event.code === 'KeyL' && sim.lookActive) renderer.domElement.requestPointerLock?.();
+    if (event.code === 'KeyQ') cameraRig.setMode('fpv'); // the camera that looks down is the FPV one
     if (event.code === 'KeyF') {
       simTime = 0;
       recorder.clear();
@@ -318,7 +414,7 @@ function captureMouse() {
 }
 renderer.domElement.addEventListener('click', captureMouse);
 window.addEventListener('mousemove', (event) => {
-  if (mouseCaptured() && sim.lookActive) sim.lookMove?.(event.movementX, event.movementY);
+  if (mouseCaptured() && sim.lookActive && !paused) sim.lookMove?.(event.movementX, event.movementY);
 });
 // left button = fly toward where the camera looks, right button = backward
 let mouseButtons = { go: false, back: false };
@@ -374,8 +470,20 @@ mouseBanner.style.cssText =
 mouseBanner.textContent = 'MOUSE FREE: CLICK THE PICTURE TO CAPTURE IT  ([Esc] frees it)';
 document.body.appendChild(mouseBanner);
 
+// A drone that is not armed does not move: one clear line, big, in the middle of the screen
+const armBanner = document.createElement('div');
+armBanner.style.cssText =
+  'position:fixed;left:0;right:0;top:38%;text-align:center;pointer-events:none;display:none;' +
+  'color:#ffd23a;font:bold 26px monospace;text-shadow:0 0 6px #000,0 0 3px #000;';
+armBanner.textContent = 'PRESS SPACE TO ARM';
+document.body.appendChild(armBanner);
+
 const hud = new Hud();
-const panelsShown = { chase: true, fpv: false }; // [H]: the text panel and the instruments, for each kind of view
+// [H]: what is on the screen, for each kind of view: a short line (mode, altitude, speed), the full panel with the
+// help and the instruments, or nothing. The chase view starts with the short line, the FPV view with the OSD only.
+type PanelLevel = 'off' | 'short' | 'full';
+const NEXT_PANEL: Record<PanelLevel, PanelLevel> = { short: 'full', full: 'off', off: 'short' };
+const panelsShown: { chase: PanelLevel; fpv: PanelLevel } = { chase: 'short', fpv: 'off' };
 
 selectVehicle(0);
 
@@ -417,7 +525,7 @@ function frame(now: number) {
 
   // Mouse look turned off (or another vehicle): let the mouse go
   if (mouseCaptured() && !sim.lookActive) document.exitPointerLock();
-  mouseBanner.style.display = sim.lookActive && !mouseCaptured() && !editor.isOpen ? 'block' : 'none';
+  mouseBanner.style.display = sim.lookActive && !mouseCaptured() && !editor.isOpen && sim.armed !== false ? 'block' : 'none'; // (one message at a time: first "arm")
   sendMouseButtons();
 
   // Camera: chase, FPV or fixed (switch with C). The vehicle is hidden in FPV.
@@ -431,6 +539,7 @@ function frame(now: number) {
     camera.updateProjectionMatrix();
   }
   const fpvView = cameraRig.mode === 'fpv';
+  applyLight(fpvView ? vision : 'day');
   // The airplane is hidden in its own FPV view; the quad shows its front arms and propellers at the edges
   sim.setFpvView?.(fpvView);
   sim.model.visible = !fpvView || sim.setFpvView !== undefined;
@@ -447,27 +556,35 @@ function frame(now: number) {
   // Values for the screen (conversions only happen here)
   const data = flightData(sim.state, sim.motorSpeeds, sim.maxMotorSpeed, sim.groundOffset);
 
-  overlay.textContent =
-    `FPV Simulator - ${sim.title}${paused ? '  (PAUSED)' : ''}\n` +
-    `Camera:   ${cameraRig.mode}, effects ${cameraRig.effects} [K]\n` +
-    `Mass:     ${sim.mass.toFixed(3)} kg (${kgToLb(sim.mass).toFixed(3)} lb)\n` +
-    `Altitude: ${data.altitude.toFixed(2)} m (${metersToFeet(data.altitude).toFixed(1)} ft)\n` +
-    `Speed:    ${data.speed.toFixed(1)} m/s (${msToKmh(data.speed).toFixed(1)} km/h, ${msToMph(data.speed).toFixed(1)} mph)\n` +
-    `Climb:    ${sign(data.climbRate)} m/s\n` +
-    `Roll ${sign(radToDeg(data.roll))}°  Pitch ${sign(radToDeg(data.pitch))}°  Heading ${sign(radToDeg(data.heading), 0)}°\n` +
-    sim.infoLines().join('\n') +
-    (sim.lookActive && !mouseCaptured() ? '\nMouse look is on: CLICK on the picture to capture the mouse ([Esc] lets it go)' : '') +
-    `\nTime:     ${simTime.toFixed(1)} s\n\n` +
-    sim.help.join('\n') +
-    '\n[C] camera  [K] camera look  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [Space] pause  [V] vehicle  [N] wind';
+  const panelLevel = fpvView ? panelsShown.fpv : panelsShown.chase;
+  if (panelLevel === 'short') {
+    overlay.textContent =
+      `${sim.modeLabel ?? sim.title}${paused ? '  (PAUSED)' : ''}\n` +
+      `ALT ${data.altitude.toFixed(1)} m   SPD ${msToKmh(data.speed).toFixed(0)} km/h\n` +
+      '[H] help';
+  } else {
+    overlay.textContent =
+      `FPV Simulator - ${sim.title}${paused ? '  (PAUSED)' : ''}\n` +
+      `Camera:   ${cameraRig.mode}, effects ${cameraRig.effects} [K]\n` +
+      `Mass:     ${sim.mass.toFixed(3)} kg (${kgToLb(sim.mass).toFixed(3)} lb)\n` +
+      `Altitude: ${data.altitude.toFixed(2)} m (${metersToFeet(data.altitude).toFixed(1)} ft)\n` +
+      `Speed:    ${data.speed.toFixed(1)} m/s (${msToKmh(data.speed).toFixed(1)} km/h, ${msToMph(data.speed).toFixed(1)} mph)\n` +
+      `Climb:    ${sign(data.climbRate)} m/s\n` +
+      `Roll ${sign(radToDeg(data.roll))}°  Pitch ${sign(radToDeg(data.pitch))}°  Heading ${sign(radToDeg(data.heading), 0)}°\n` +
+      sim.infoLines().join('\n') +
+      (sim.lookActive && !mouseCaptured() ? '\nThe mouse is on: CLICK on the picture to capture it ([Esc] lets it go)' : '') +
+      `\nTime:     ${simTime.toFixed(1)} s\n\n` +
+      sim.help.join('\n') +
+      '\n[C] camera  [K] camera look  [H] hud  [P] parts  [B] build  [E] export CSV  [R] reset  [O] pause  [Tab] vehicle  [V] view  [N] wind  [Y] controller setup';
+  }
+  armBanner.style.display = sim.armed === false && !editor.isOpen && !wizard ? 'block' : 'none';
 
   if (partsPanel.style.display !== 'none') partsPanel.textContent = sim.partLines.join('\n');
 
   hud.draw(data, recorder);
 
-  const showPanels = fpvView ? panelsShown.fpv : panelsShown.chase;
-  hud.setVisible(showPanels);
-  overlay.style.display = showPanels ? 'block' : 'none';
+  hud.setVisible(panelLevel === 'full');
+  overlay.style.display = panelLevel === 'off' ? 'none' : 'block';
   const look = new THREE.Vector3(0, 0, -1).applyQuaternion(pose.orientation);
   osd.show(fpvView, {
     speed: data.speed,
@@ -475,7 +592,9 @@ function frame(now: number) {
     throttle: data.throttle,
     mode: sim.modeLabel ?? 'FLY',
     fov: sim.hasRunway ? undefined : (2 * Math.atan(Math.tan((pose.fov * Math.PI) / 360) * camera.aspect) * 180) / Math.PI,
-    tilt: (sim.cameras.fpvTilt * 180) / Math.PI,
+    // with the mouse the camera is on a gimbal: the tilt is where it looks (compared to the horizon)
+    tilt: ((sim.lookAim ? sim.lookAim.pitch : sim.cameras.fpvTilt) * 180) / Math.PI,
+    vision: visionLabel(vision),
     sticks: sim.stickDisplay,
     aim: (Math.asin(Math.min(Math.max(look.y, -1), 1)) * 180) / Math.PI,
     battery: sim.batteryNow,
@@ -483,7 +602,7 @@ function frame(now: number) {
     blink: Math.floor(performance.now() / 500) % 2 === 0,
   });
   const fpvStyle = fpvView
-    ? fpvLook(sim.state, sim.cameras.fpvTilt, camera.fov, cameraRig.effects, signal.glitch, signal.black)
+    ? fpvLook(sim.state, sim.cameras.fpvTilt, camera.fov, cameraRig.effects, signal.glitch, signal.black, vision)
     : NO_LOOK;
   if (fpvStyle === NO_LOOK) renderer.render(scene, camera);
   else post.render(scene, camera, fpvStyle, elapsed);

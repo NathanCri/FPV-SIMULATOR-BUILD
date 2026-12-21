@@ -152,7 +152,7 @@ function run(quad: QuadSimulation, keys: string[], seconds: number) {
 // A quad hovering at some height in angle mode
 function hoveringAt(height: number): QuadSimulation {
   const quad = new QuadSimulation();
-  quad.state.position.y = height;
+  quad.startHovering(height);
   run(quad, [], 1);
   return quad;
 }
@@ -267,7 +267,7 @@ describe('acro mode', () => {
     run(quad, [], 0.4);
     expect(nose(quad).y).toBeLessThan(-0.95); // looking almost straight down
     expect(quad.state.omega.length()).toBeLessThan(0.5);
-    run(quad, ['ShiftLeft'], 1.5); // full throttle: a power dive
+    run(quad, ['ShiftLeft'], 0.6); // full throttle: a power dive (later the thrust falls with the speed and the nose comes up, as it does in the air)
     expect(quad.state.velocity.length()).toBeGreaterThan(15); // the nose is down, the thrust pushes it forward, fast
     expect(nose(quad).y).toBeLessThan(-0.9); // and the nose still points down
   });

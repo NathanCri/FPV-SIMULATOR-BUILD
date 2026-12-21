@@ -70,5 +70,5 @@
     }
   ],
   "motors": { "thrustCoeff": 1.5e-6, "torqueCoeff": 2.4e-8 },
-  "airDrag": { "linear": 0.6, "quadratic": 0.02 }
+  "airDrag": { "linear": 0.05, "quadratic": 0.01 }
 }

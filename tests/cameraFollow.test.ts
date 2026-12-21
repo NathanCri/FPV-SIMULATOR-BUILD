@@ -137,7 +137,9 @@ describe('a new drone after the crash', () => {
       for (let i = 0; i < Math.round(seconds / PHYSICS_DT); i++) quad.step(pressed, PHYSICS_DT);
     };
     hold(['KeyW'], 3);
-    hold(['ArrowDown'], 0.7); // over on its back
+    // over on its back (put there: with little air drag a flip with the stick goes on turning and ends in any attitude)
+    quad.state.orientation.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI);
+    quad.state.omega.set(0, 0, 0);
     hold(['KeyS'], 8); // the throttle comes down and it falls
     hold([], 3);
     expect(quad.state.position.y).toBeLessThan(0.1); // crashed

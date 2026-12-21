@@ -21,8 +21,7 @@ function headingDeg(sim: QuadSimulation): number {
 
 function airborne(): QuadSimulation {
   const sim = new QuadSimulation();
-  run(sim, ['KeyW'], 2.5);
-  run(sim, ['KeyS'], 0.6);
+  sim.startHovering(14); // (a climb with the thrust lever, then letting go, leaves a climb speed: little air drag)
   run(sim, [], 2); // hovering
   return sim;
 }
@@ -225,8 +224,8 @@ describe('mouse look in the simulation', () => {
     expect(-moved.z).toBeGreaterThan(3); // toward -z: where the camera looks
     expect(Math.abs(moved.x)).toBeLessThan(Math.abs(moved.z) * 0.3);
     sim.setLookButtons(false, false);
-    run(sim, [], 4);
-    expect(sim.state.velocity.length()).toBeLessThan(0.5);
+    run(sim, [], 6);
+    expect(sim.state.velocity.length()).toBeLessThan(1); // (it brakes and the last part is slow)
   });
 
   it('looking up while going: it climbs. Looking down: it descends.', () => {

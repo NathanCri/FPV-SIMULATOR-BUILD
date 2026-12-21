@@ -13,15 +13,15 @@ const run = (sim: QuadSimulation, keys: string[], seconds: number) => {
 };
 
 describe('the tilt of the FPV camera', () => {
-  it('[.] tilts it up and [,] down, 5° each, from 0° to 60°', () => {
+  it('[.] tilts it up and [,] down, 5° each, from -45° to 70°', () => {
     const sim = new QuadSimulation();
     expect(sim.cameras.fpvTilt).toBeCloseTo(25 * DEG, 9);
     sim.handleKey('Period');
     expect(sim.cameras.fpvTilt).toBeCloseTo(30 * DEG, 9);
     for (let i = 0; i < 20; i++) sim.handleKey('Period');
-    expect(sim.cameras.fpvTilt).toBeCloseTo(60 * DEG, 9);
-    for (let i = 0; i < 20; i++) sim.handleKey('Comma');
-    expect(sim.cameras.fpvTilt).toBe(0);
+    expect(sim.cameras.fpvTilt).toBeCloseTo(70 * DEG, 9);
+    for (let i = 0; i < 30; i++) sim.handleKey('Comma');
+    expect(sim.cameras.fpvTilt).toBeCloseTo(-45 * DEG, 9);
   });
 
   it('each drone has its own camera: the shared default is never changed', () => {

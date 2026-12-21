@@ -4,6 +4,7 @@ import { boxInertia, stepRotation } from './rigidBody';
 import { bodyToWorld } from './rotation';
 import { rotorGroundGains } from './groundEffect';
 import { NO_WIND } from './wind';
+import { inflowGain } from './propellerInflow';
 
 export interface QuadParams {
   mass: number; // kg
@@ -19,6 +20,7 @@ export interface QuadParams {
   linearDrag?: number; // N per (m/s): air drag proportional to the speed (rotors)
   quadraticDrag?: number; // N per (m/s)²: air drag proportional to the speed squared
   propellerRadius?: number; // m, for the ground effect (default: 5 inch propellers)
+  propellerPitch?: number; // m, the thrust falls with the air speed along the propeller axis (missing: it does not)
   groundEffect?: boolean; // false turns the ground effect off (default: on)
 }
 
@@ -125,7 +127,14 @@ export function stepQuad(
   dt: number,
   wind: Vector3 = NO_WIND, // m/s, the speed of the air (world frame)
 ): QuadState {
-  const gains = rotorGroundGains(params, state.position, state.orientation, state.velocity, wind);
+  const groundGains = rotorGroundGains(params, state.position, state.orientation, state.velocity, wind);
+  let gains: readonly number[] = groundGains;
+  if (params.propellerPitch) {
+    // the air speed along the propellers' axis (the body +y): the thrust falls when the quad moves the way it pushes
+    const up = bodyToWorld(state.orientation, new Vector3(0, 1, 0));
+    const axial = state.velocity.clone().sub(wind).dot(up);
+    gains = groundGains.map((gain, i) => gain * inflowGain(axial, motorSpeeds[i] ?? 0, params.propellerPitch ?? 0));
+  }
   const { force, torque } = thrustAndTorque(params, motorSpeeds, gains);
 
   // Translation: thrust is converted from the body frame to the world frame

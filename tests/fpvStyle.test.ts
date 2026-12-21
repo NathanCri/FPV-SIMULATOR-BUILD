@@ -222,7 +222,7 @@ describe('flying with a game controller', () => {
 
   it('in acro a centered throttle stick hovers and a pitch stick turns at the rate of the profile', () => {
     const quad = new QuadSimulation();
-    quad.state.position.y = 60;
+    quad.startHovering(60);
     run(quad, [], 1);
     quad.handleKey('KeyM');
     quad.setAnalog({ throttle: 0, roll: 0, pitch: 0, yaw: 0 });
@@ -273,9 +273,12 @@ describe('modes, camera and crashes', () => {
     expect(hard).toBeGreaterThan(CRASH_SPEED);
     expect(quad.takeImpact()).toBe(0);
 
+    // (with the classic keys [S] is zero thrust: a free fall, 20 m/s and more without the old heavy air drag. The radio keys sink at a set speed.)
+    QuadSimulation.radioControlsByDefault = true;
     const gentle = new QuadSimulation();
+    QuadSimulation.radioControlsByDefault = false;
     run(gentle, ['KeyW'], 2);
-    run(gentle, ['KeyS'], 5);
+    run(gentle, ['KeyS'], 6);
     expect(gentle.takeImpact()).toBeLessThan(CRASH_SPEED);
   });
 });

@@ -18,12 +18,13 @@ export interface OsdData {
   blink?: boolean; // the warning is on or off in this moment
   fov?: number; // degrees, horizontal field of view of the FPV camera (shown at the left)
   tilt?: number; // degrees, tilt of the FPV camera on the frame
+  vision?: string; // 'DAY' / 'NIGHT' / 'THERMAL'
   sticks?: StickDisplay; // where the sticks are (two boxes with a dot, at the bottom)
 }
 
 // The camera lines at the left of the picture, like the goggles of the videos: FOV:130° / TILT:45°
-export function osdCameraText(fov: number, tilt: number): string {
-  return `FOV:${Math.round(fov)}°\nTILT:${Math.round(tilt)}°`;
+export function osdCameraText(fov: number, tilt: number, vision?: string): string {
+  return `FOV:${Math.round(fov)}°\nTILT:${Math.round(tilt)}°${vision ? `\nVIS:${vision}` : ''}`;
 }
 
 // The battery line of an FPV goggle: voltage, current, used charge and time in the air.
@@ -102,9 +103,12 @@ export class Osd {
     this.line.style.display = display;
     this.batteryLine.style.display = visible && data?.battery ? 'block' : 'none';
     this.cameraInfo.style.display = visible && data?.fov !== undefined ? 'block' : 'none';
-    this.sticks.style.display = visible && data?.sticks ? 'flex' : 'none';
-    if (visible && data?.fov !== undefined) this.cameraInfo.textContent = osdCameraText(data.fov, data.tilt ?? 0);
-    if (visible && data?.sticks) {
+    // The sticks are in both views: at the bottom of the FPV picture, and at the two sides of the horizon in the chase view
+    this.sticks.style.display = data?.sticks ? 'flex' : 'none';
+    this.sticks.style.bottom = visible ? '52px' : '72px';
+    this.sticks.style.gap = visible ? '46px' : '200px';
+    if (visible && data?.fov !== undefined) this.cameraInfo.textContent = osdCameraText(data.fov, data.tilt ?? 0, data.vision);
+    if (data?.sticks) {
       const s = data.sticks;
       const place = (dot: HTMLDivElement | undefined, x: number, y: number) => {
         if (!dot) return;

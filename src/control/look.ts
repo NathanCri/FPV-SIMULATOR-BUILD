@@ -66,10 +66,17 @@ export class LookControl {
     };
   }
 
-  // [A] / [D] also turn the aim, for a keyboard without a good mouse
-  turnByKeys(pressed: ReadonlySet<string>, dt: number) {
-    const turn = (pressed.has('KeyA') ? 1 : 0) - (pressed.has('KeyD') ? 1 : 0);
+  // [A] / [D] also turn the aim, for a keyboard without a good mouse. With the game keys ([A]/[D] slide the drone
+  // sideways) the arrows do it: left / right turn, up / down tilt the camera.
+  turnByKeys(pressed: ReadonlySet<string>, dt: number, game = false) {
+    const [left, right] = game ? ['ArrowLeft', 'ArrowRight'] : ['KeyA', 'KeyD'];
+    const turn = (pressed.has(left as string) ? 1 : 0) - (pressed.has(right as string) ? 1 : 0);
     if (turn !== 0) this.aim = { ...this.aim, yaw: wrapAngle(this.aim.yaw + turn * KEY_TURN_RATE * dt) };
+    const tilt = game ? (pressed.has('ArrowUp') ? 1 : 0) - (pressed.has('ArrowDown') ? 1 : 0) : 0;
+    if (tilt !== 0) {
+      const pitch = Math.min(Math.max(this.aim.pitch + tilt * KEY_TURN_RATE * dt, -MAX_LOOK_PITCH), MAX_LOOK_PITCH);
+      this.aim = { ...this.aim, pitch };
+    }
   }
 
   // Angle mode does not use the pending turn (the aim is what counts)

@@ -6,6 +6,7 @@ export interface AnalogSticks {
   roll: number; // + = bank to the right
   pitch: number; // + = nose up
   yaw: number; // + = turn left
+  directThrottle?: boolean; // a radio throttle: it stays put and the bottom is zero thrust (no hover at the middle)
 }
 
 export const DEADZONE = 0.1;

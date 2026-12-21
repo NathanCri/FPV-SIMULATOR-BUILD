@@ -89,8 +89,8 @@
 - Keys: W/S climb/descend, A/D turn left/right, Up/Down arrows fly forward/backward (nose down/up), Left/Right arrows bank, R reset, Space pause.
 - Keys move virtual sticks smoothly (4 per second). The sticks are in [-1, 1]; roll and pitch sticks command up to 30° of tilt, the yaw stick turns the target heading at up to 2 rad/s.
 - Yaw is positive counter-clockwise seen from above (rotation around +y).
-The base createRacingQuad() has no drag (so the physics tests stay exact). The simulation reads the drag from airDrag in src/drones/racing-quad.json (c1 = 0.6, c2 = 0.02).
-- Air drag: F = −(c1 + c2·|v|)·v. The base racing quad has no drag (so the physics tests stay exact); withAirDrag() adds c1 = 0.6 N·s/m and c2 = 0.02 N·s²/m² for flying.
+-The base createRacingQuad() has no drag (so the physics tests stay exact). The simulation reads the drag from airDrag in src/drones/racing-quad.json (see "Real targets").
+- Air drag: F = −(c1 + c2·|v|)·v. The base racing quad has no drag (so the physics tests stay exact). withAirDrag() (c1 = 0.6 N·s/m, c2 = 0.02 N·s²/m²) is only used by the tests, not by the drone you fly: that one reads airDrag from its JSON file.
 - Ground: the body center rests at 0.03 m. The quad cannot go below it, vertical speed is zeroed and horizontal speed dies out with a 0.15 s time constant.
 - Units for display only: 1 kg = 2.20462 lb, 1 m = 3.28084 ft, 1 m/s = 3.6 km/h = 2.23694 mph.
 - Code: src/control/pilot.ts, src/control/flightController.ts, src/physics/ground.ts, src/units.ts, src/render/quadModel.ts, src/main.ts.
@@ -213,60 +213,6 @@ The base createRacingQuad() has no drag (so the physics tests stay exact). The s
 - Tests: tests/tailTypes.test.ts.
 
 ## Wind and gusts (Phase 9)
-
-- The wind is a **world-frame air velocity** (m/s). Everything aerodynamic uses the velocity **relative to the air**: `velocity - wind`. Ground speed (what the vehicle does over the ground) and airspeed (what the wings and the drag feel) are different numbers; the HUD shows both.
-- `src/physics/wind.ts` owns the model: `WindSettings { name, speed, fromDeg, gust }`, `WIND_PRESETS` (calm, light breeze, moderate wind, strong wind), `windShear(height)` and `class Wind` with `at(time, height)`.
-- `fromDeg` is where the wind comes from, measured from the vehicle's start heading (+x). 0 = headwind, 90 = from the right. The mean wind vector is `(-cos(from), 0, -sin(from)) * speed`.
-- Gusts are a sum of 6 sines per axis (0.08-1.2 Hz, amplitude proportional to f^(-1/3)), normalised so the RMS equals `gust`; vertical gusts are half as strong. The phases come from a seeded PRNG (mulberry32), so **the wind is a pure function of time and seed**: same seed, same flight, and `reset()` replays the same gusts.
-- Height shear: `(max(h, 1) / 10) ^ 0.2`, clamped to [0.55, 1.6]. The wind speed in the settings is the one at 10 m.
-- Physics functions take an optional last argument `wind` (default `NO_WIND`), so old calls and tests keep working: `stepQuad(..., dt, wind)`, `stepVehicle(..., dt, wind)`, `stepAirplane(plane, state, dt, controls, wind)`.
-- Simulations own a `Wind`, the current `air` vector and a `time`. `setWind(wind)` is part of the `Simulation` interface. `step()` advances `time` and samples the wind at the vehicle's height. `reset()` sets `time` back to 0.
-- The airplane assist needs the **air-relative** velocity for its stall protection (`update(..., airVelocity)`), not the ground velocity.
-- Key `N` cycles the presets (new seed each time). The presets are small on purpose: the trainer flies at about 12 m/s, so 7 m/s is already a strong wind for it.
-
-## Camera effects (Phase 9)
-
-- `src/render/cameraDynamics.ts` holds the camera "feel". Cameras are still computed by `targetPose` in `cameras.ts`; the effects are extra arguments, so with no effects the poses are exactly the old ones.
-- **FPV soft mount:** the camera is a mass on a damped spring (`Spring`, `x'' = w^2 (target - x) - 2 zeta w x'`) for pitch, roll and lift. The input is the acceleration of the vehicle in its **body axes** (x forward, y up, z right), in m/s2, **without gravity** (hovering or steady flight is 0). Forward acceleration tilts the view up, upward acceleration pushes the camera down, side acceleration leans the view the other way. The gains and frequencies are in `MOUNT`.
-- **Vibration:** a deterministic sum of sines of the time (`vibration(time, channel)`), multiplied by `throttle^2`. No random numbers, so the same flight looks the same.
-- **Speed:** the FPV field of view opens by up to `fovPerSpeed` degrees at `fovFullSpeed` m/s.
-- **Chase camera:** it follows the heading, plus `chasePitchFollow` and `chaseRollFollow` (in `CameraConfig`) of a smoothed pitch and roll of the vehicle (rate 7 1/s): nose up puts the camera lower behind it, banking banks the camera.
-- **Levels:** `CameraEffects` = off / subtle (0.5) / normal (1) / strong (1.8), key `K`. `off` is the old camera.
-- `CameraRig.update(state, dt, { simDt, throttle })`: `dt` is real time (it drives the springs), `simDt` is the simulated time of the frame (the acceleration is the change of velocity divided by it; 0 when paused, so a pause or a reset never makes a fake acceleration). The acceleration is clamped to 12 g. `CameraRig.reset()` clears the swings (called on `R`, vehicle switch).
-- Everything here is only for the screen: it never changes the physics.
-
-## Precision mode (Phase 9)
-
-- Holding `X` (`PRECISION_KEY` in `pilot.ts`) makes the sticks go only half way (`PRECISION_SCALE` = 0.5) for small, careful moves. It works in both modes and with a game controller: `FlightController` scales the sticks with `scaleSticks`, so the pilots do not know about it.
-- Angle mode: the tilt goes to 15° instead of 30°, and the climb and the yaw are half too.
-- Acro: the stick is half way, which with the cubic rate curve is much less than half of the turning speed (about 160 °/s instead of 700 °/s in the freestyle profile). The throttle lever also moves slowly (`PRECISION_THROTTLE` = 0.3 times its normal speed).
-- The screen shows `Precision: on` and the OSD mode becomes `ACRO PRECISION` / `ANGLE PRECISION`. `X` does nothing alone. It is not Ctrl or Alt on purpose: the browser uses Ctrl+W, Ctrl+R and Alt+Left.
-
-## FPV look, OSD, signal loss and game controller (Phase 9)
-
-Inspired by a real FPV freestyle video: the view is the camera on the frame, with a wide lens, a slow shutter, a small OSD and a signal that breaks when the drone crashes.
-
-- **Only the picture:** nothing in this section changes the physics.
-- **Entering acro (`M`) switches to the FPV camera** (`Simulation.preferredCamera`, used by main). `C` still changes the camera.
-- **Look (`src/render/fpvEffects.ts`):** `fpvLook(state, tilt, verticalFov, level, glitch, black)` is a pure function that returns the numbers for the picture: `distortion` (barrel lens), `pan` (blur up/down and sideways), `rollBlur` (blur around the center), `zoomBlur` (speed streaks), `vignette`, `aberration`, `glitch`, `black`. The blur is the turning speed of the camera (in the camera axes, so the tilt of the camera is taken into account) times `SHUTTER` (12 ms), divided by the field of view, and it has limits. `FpvPostProcess` draws the scene to a texture and then to the screen with a shader (12 taps along the movement). It is only used in the FPV view; with the effects `off` (and no signal loss) main draws the scene directly, as before. The same `K` key sets the level (off, subtle, normal, strong).
-- **Signal loss (`src/render/signalLoss.ts`):** `SignalLoss` is only a clock: `lost` (1.4 s, noise and `CAM DISCONNECTED`), `reconnecting` (0.9 s, from black, `CAM CONNECTED`), `ok`. It starts when the vehicle hits the ground faster than `CRASH_SPEED` (6 m/s). The impact speed comes from `Simulation.takeImpact()` (the physics step sees it; a camera that guessed it from the change of velocity per frame would depend on the frame rate). A second crash within the cooldown is ignored.
-- **OSD (`src/render/osd.ts`):** a small cross in the center and a line at the bottom (`osdText`: mode, speed in km/h, altitude, throttle, where the camera looks). `Simulation.notice` adds a short message (BACKFLIP, a refused flip). In the FPV view the text panel and the instruments are hidden by default; `H` shows or hides them, separately for the chase and the FPV views.
-- **Game controller (`src/control/gamepad.ts`):** `sticksFromAxes` for the standard layout, mode 2 (left stick: throttle and yaw, right stick: pitch and roll), with a dead zone that grows from zero. Buttons call the keys that already exist (`BUTTON_KEYS`: A = `M`, Y = `G`, bumpers = flips, select = `C`, start = `R`). Main polls the controller each frame (`pollGamepad`); once a stick moves the controller is used (`Simulation.setAnalog(sticks)`), and pressing a flying key gives the control back to the keyboard. In angle mode the sticks are used as they are (no key smoothing); in acro the throttle stick is the lever itself, so the middle is the hover.
-
-## Acro mode (Phase 9)
-
-(This replaces the earlier "Acro mode and flips" section: there are no automatic flips any more. A flip is something the pilot does with the sticks.)
-
-- The quad has two flight modes in `FlightController.mode`: `'angle'` (the sticks ask for a tilt, the drone levels itself) and `'acro'` (the sticks ask for a turning SPEED, the drone stays wherever it is left). Key `M` toggles. Going to acro in the air puts the throttle lever at the hover position; going back to angle mode levels the drone again and keeps its heading (`headingOf`, which also works with the nose straight up or down), which is the way to recover from a bad dive or an upside-down drone.
-- **Rates** (`src/control/rates.ts`): per axis `rate = center * s + (max - center) * s^3`, with `s` the stick in -1..1. `center` is the sensitivity near the middle (fine moves), `max` is the rate at full stick. Profiles in `RATE_PROFILES`: smooth (350 °/s max), freestyle (700, default), race (900). Key `G` cycles. All rates are in rad/s inside the code, degrees only on the screen.
-- **Rate loop only:** acro uses `AttitudeController.updateRate(omega, wantedRate, dt)`. Rates are around the BODY axes: x = roll, y = yaw, z = pitch, so a stick means the same thing whatever the attitude is (also upside down).
-- **Sticks on a keyboard** (`AcroPilot`): a key moves the virtual stick away from the center slowly (2.5/s) and back quickly (6/s): a short tap is a small turn, holding it long enough is a full flip. The pilot decides when to let go.
-- **Throttle is a lever** in acro: `W`/`S` move it and it stays; `Shift` is full throttle while held. Lever 0.5 = hover thrust exactly, the top is 85 % of the real maximum thrust (`acroThrust`). No tilt compensation, no altitude hold.
-- **Air mode mixer** (`mixAirmode`): when the turn is too much for the motors, all motor thrusts are moved up or down together so the TURN stays right (the thrust changes instead). `mix()` is still used by angle mode and has not changed.
-- The text panel in acro shows the throttle lever, the rates and **Camera aim**: where the FPV camera looks relative to the horizon (the camera is tilted up on the frame, so a pitch of -115° is "looking straight down").
-- A nose pitched 90° down is NOT a dive: the thrust is horizontal then and the drone flies fast forward. To go down, pitch past the vertical (the thrust then points down) or just let it fall.
-
-## Wind and gusts (Phase 9)
 The wind is a world-frame air velocity (m/s). Everything aerodynamic uses the velocity relative to the air: velocity - wind. Ground speed (what the vehicle does over the ground) and airspeed (what the wings and the drag feel) are different numbers; the HUD shows both.
 src/physics/wind.ts owns the model: WindSettings { name, speed, fromDeg, gust }, WIND_PRESETS (calm, light breeze, moderate wind, strong wind), windShear(height) and class Wind with at(time, height).
 fromDeg is where the wind comes from, measured from the vehicle's start heading (+x). 0 = headwind, 90 = from the right. The mean wind vector is (-cos(from), 0, -sin(from)) * speed.
@@ -332,7 +278,7 @@ CSV: the recording has 5 more columns, voltage_v,current_a,drawn_mah,charge_pct,
 The battery model (src/physics/battery.ts) is OFF: BATTERY_ENABLED = false, because with the current motor (full throttle: 7.8 g, 2.6 kW) a 4S 1300 mAh pack is empty in 25 s of full throttle (hover: about 9 minutes). Change the constant to true to turn it on (QuadSimulation.batteryEnabled is the switch the tests use). Before that, the pack or the motor power should change (a bigger pack, or a more realistic motor).
 How it works when it is on: LiPo curve per cell (cellVoltageAtCharge), terminal voltage V = OCV - I·R, current from the power P = V·I (I = (OCV - sqrt(OCV² - 4RP)) / 2R), the power of the motors is the propellers' kQ·w³ divided by the efficiency (0.85) plus 5 W of electronics. Battery.speedLimit(fullPower) is the fraction of the maximum motor speed the pack still allows (power goes with speed³); the flight controller does not know about it (the motors follow the asked speed below the limit, like the voltage compensation of a real controller). Below 5 % charge the limit falls to 15 %: the quad falls. low (3.5 V/cell at rest) and critical (3.3 V/cell) drive the OSD warning. reset() gives a new full pack.
 
-## ## The city and collision with the world (Phase 9)
+## The city and collision with the world (Phase 9)
 
 - **The world is made of boxes that line up with the axes** (`src/world/boxes.ts`: `Box`, `box`, `boxAt`, `collider`). The same boxes are drawn and hit: what you see is what you crash into. A `Collider` is a group of boxes (one building, one tree, one car) with a box around all of them, so a thing that is far away costs one check.
 - **Collision (`src/world/collision.ts`):** `applyWorld(state, world, dt)` is a pure function. The drone is a short upright cylinder (`DRONE_RADIUS` 0.18 m, `DRONE_HALF_HEIGHT` 0.03 m, the same as `GROUND_CLEARANCE`, so it rests on a roof like on the ground): against a box that is the box grown by those sizes, and the drone is a point. If the point is inside, it goes out through the face with the least depth (the physics steps are far smaller than a wall: 8 cm at 40 m/s), the speed into the face is removed (10 % bounce) and the speed along it is rubbed away like on the ground (0.15 s). It returns the new state and `impact`: the speed that hit the surface, the same kind of number as the ground impact. The input state is never changed.
@@ -345,20 +291,6 @@ How it works when it is on: LiPo curve per cell (cellVoltageAtCharge), terminal 
 - The airplane does not collide with the city yet (it has no `setWorld`).
 
 ## FPV camera like the reference videos (Phase 9)
-
-Made after two videos of a bodycam FPV game (goggles OSD with FOV:130° TILT:45°, a strong wide lens, parts of the drone at the edges of the picture, the sticks drawn at the bottom).
-
-Field of view: unchanged. QUAD_CAMERAS.fpvFov 105° is the vertical one; at 16:9 that is about 133° across, the same as the reference (130°). The OSD shows the horizontal one (computed in main from the pose and camera.aspect).
-Tilt of the camera: [.] tilts it up and [,] down, 5° each, from 0° to 60° (QuadSimulation.tiltCamera). The reference uses 45° for freestyle; our default stays 25°. Every QuadSimulation has its OWN copy of the camera config ({ ...QUAD_CAMERAS }), so changing the tilt never changes the shared default (a test checks it). The OSD has two lines at the left, FOV:133° and TILT:25° (osdCameraText), only for the quad.
-Lens (src/render/fpvEffects.ts): a new field FpvLook.softness (0.0028 at the normal level, 0 when the effects are off). In the shader every tap also moves on a small circle (golden angle) by softness * r^4, with r the distance to the center of the picture: the middle stays sharp, the edges are soft, like a cheap wide lens. Aberration went from 0.006 to 0.009. These are picture effects only; the physics is not touched.
-The drone in its own picture: createQuadModel now also returns fpvParts, the set of the parts of the two FRONT arms (arm, motor, propeller and a green LED strip, which is new). showFpvParts(model, fpv) hides everything else when the FPV view is on. Simulation.setFpvView?(on): main calls it every frame and hides the whole model only for vehicles without it (the airplane). With the tilt at 25° or more the front propellers show at the two lower corners of the picture.
-The sticks on the OSD: FlightController.shownSticks (angle mode: the smoothed pilot sticks; acro: the sticks plus the mouse, the throttle is the lever 2 * level - 1, full with Shift or the left button). QuadSimulation.stickDisplay turns them into what a radio shows (StickDisplay, each -1..1, x right, y UP): left stick = yaw (x) and throttle (y), right stick = roll (x) and pitch (y; forward = nose down = up on the screen). Osd draws two boxes with a dot at the bottom, in the FPV view.
-Not done on purpose: the burnt-out white sky and the bloom of the reference (it would change the look of the city a lot), and the link-quality bars and the pack voltage (we have no real link or battery behind them; the battery is off).
-The mouse on the sticks: in acro the mouse asks for a turning SPEED, and the picture needs a stick position: rateToStick(axis, rate) (in rates.ts) is the inverse of stickToRate (bisection), so 100 °/s of mouse looks like a stick moved a lot, not a hair. The horizontal mouse is the yaw (left stick, like on a radio) and the vertical mouse is the pitch (right stick, up); there is no roll on the mouse. In angle mode the right stick moves with the mouse only while the left button is held (that is when the drone flies).
-
-Tests: tests/fpvReference.test.ts (tilt keys and limits, own copy of the camera, OSD text, stick display in both modes and with the mouse, FPV parts, softness levels).
-
-## ## FPV camera like the reference videos (Phase 9)
 
 Made after two videos of a bodycam FPV game (goggles OSD with `FOV:130° TILT:45°`, a strong wide lens, parts of the drone at the edges of the picture, the sticks drawn at the bottom).
 
@@ -373,3 +305,109 @@ Made after two videos of a bodycam FPV game (goggles OSD with `FOV:130° TILT:45
 - **Banking into the turn (acro with the mouse):** while the mouse turns the drone, the drone also banks into the turn, so the right stick moves sideways too. The target bank is `-BANK_PER_YAW_RATE * omega.y` (0.1 rad per rad/s, at most `MAX_BANK` 0.45 rad), the roll rate that goes to it is `(target - bank) / BANK_TIME` (0.15 s), and the bank is measured from the horizon (`-asin(right.y)`, `right` = the body +z axis in the world). It stays on for `BANK_HOLD` 1.5 s after the last mouse turn (so the drone levels again when the turn is over) and is off while the arrow keys roll (`acro.roll !== 0`) or the top of the drone is tilted more than 60° (`BANK_ACTIVE_UP` 0.5), so it never fights a flip. Measured: a 30° mouse turn banks 15°, a 90° turn 19°, and 2 s after the turn the bank is back to 0.4°. The yaw is not changed: a 60° mouse turn is still about 60°. (A first try that integrated the commanded roll did NOT level again: after a yaw of 90° the body x axis is not where it was, so undoing the same roll angle left 14° of tilt. That is why the bank is measured from the horizon.)
 
 Tests: `tests/fpvReference.test.ts` (tilt keys and limits, own copy of the camera, OSD text, stick display in both modes and with the mouse, FPV parts, softness levels).
+
+## Flight modes, the down camera and the vision modes — Phase 9
+
+### Flight modes (`FlightMode` in `src/control/flightController.ts`)
+`'acro' | 'angle' | 'horizon' | 'poshold'`, keys `1 2 3 4`. With the radio keys `[M]` goes to the next one in that order
+(`FLIGHT_MODES`, `FlightController.nextMode`); with the other key schemes `[M]` still toggles acro <-> angle.
+- `ratesMode` (getter) is true for acro and horizon: the sticks ask for turning speeds and the throttle is the lever.
+  The rest of the code asks `ratesMode`, never `mode === 'acro'`.
+- **Horizon:** acro plus a push back to level. The level rate is `HORIZON_LEVEL_GAIN * tilt` in the body axes (x = roll,
+  z = pitch), faded by `1 - max(|roll stick|, |pitch stick|)`: with the sticks centered the drone levels itself,
+  with a full stick it is pure acro (flips work). It works from any attitude (a dive, a flip).
+- **Position hold:** the angle path. With the roll and pitch sticks centered (`HOLD_STICK_LIMIT`): brake (wanted ground
+  speed 0), save the place when it is slower than `HOLD_LATCH_SPEED` (or after `HOLD_LATCH_TIME`), then hold it with a
+  position -> speed -> acceleration loop with an integral against the wind. The acceleration becomes a tilt (max 35°).
+  `[W/S]` climb and `[A/D]` turn work as always; a stick takes the control back and the new place is saved when it is let go.
+  Measured: holds within about 1 m in a light or moderate wind; a strong wind is more than 35° of tilt can fight.
+- Switching inside a family (acro <-> horizon, angle <-> position hold) keeps the sticks and the lever.
+
+### The camera down: `[Q]`
+`QuadSimulation.cameraDown`. `[Q]` sets the FPV camera tilt to -90° and `[Q]` again goes back to the tilt that `[,]` / `[.]` had set.
+`[,]` / `[.]` do nothing while it looks down. `main.ts` also switches to the FPV view.
+
+### Vision modes: `src/render/vision.ts`
+`VisionMode = 'day' | 'night' | 'thermal'`, keys `7 8 9`, `[V]` goes to the next one. It is only the picture (never the physics),
+only in the FPV view, and the state is in `main.ts`.
+- The same post-process shader (`fpvEffects.ts`, uniform `vision`: 0, 1, 2; `FpvLook.vision`) makes all three. With the lens
+  effects off, day is still "no look" (no shader) and night / thermal use the shader without bending the picture.
+- **Night:** the scene is made dark (`NIGHT_LIGHT`: sky, hemisphere, sun, ambient) while the FPV view is in night mode, and the
+  shader brings the light up in green with grain. The lighting is only changed when the mode changes (`applyLight` in `main.ts`).
+- **Thermal:** an approximation, not a real heat model. Heat comes from the color (warm and sunlit colors are hot, plants are
+  cooler) and the sky / the fog in the distance are cold (the pixels that are the color of the sky). It uses an ironbow palette.
+- The OSD shows `VIS:DAY / NIGHT / THERMAL` under `TILT`.
+- `[V]` used to switch vehicle: that is `[Tab]` now.
+- Tests: `tests/flightModes.test.ts`, `tests/vision.test.ts`, `tests/radioControls.test.ts`.
+
+## Radio keys (the pattern of the FPV games) — Phase 9
+
+This is the default pattern (`QuadSimulation.radioControlsByDefault = true` in `main.ts`). It replaces the game pattern
+(WASD sliding, Space up, Ctrl down) as the default. The game pattern is still there: `[J]` switches radio <-> game.
+
+| Key / input | What it does |
+|---|---|
+| `W` / `S` | Throttle: climb / descend. Let go = hover. Angle mode: climb speed (+5 / -4 m/s) and the height is held. Acro: a throttle with a spring (hover in the middle) |
+| `A` / `D` | Yaw (turn left / right) |
+| Arrow keys | Pitch (up = forward, down = backward) and roll (left / right) |
+| Mouse | The same pitch / roll stick. It springs back to the center when the mouse stops (`src/control/mouseStick.ts`) |
+| `Shift` (hold) | Precision (the sticks go half way) |
+| `X` (hold) | Throttle to zero (the motors give no thrust) |
+| `Space` | Arm / disarm. A new drone (and a reset) starts disarmed (`QuadSimulation.armingRequired`) |
+| `1` `2` `3` `4` / `M` | Acro / angle / horizon / position hold. `M` goes to the next one in that order (see the modes section) |
+| `,` `.` | Camera tilt (unchanged) |
+| `Esc` or `O` | Pause (with the mouse captured the browser uses the first `Esc` to free it) |
+| `J` | Radio keys <-> game keys |
+| `Tab` | Switch vehicle (it was `V`; `V` is now the next vision mode) |
+
+Rules:
+- `KeyScheme` is `'classic' | 'game' | 'radio'`. `FlightController.setScheme` is the way to change it (the radio keys turn the old mouse look off).
+- `[L]` turns the mouse stick on and off with the radio keys (off at the start). With the game keys it is the mouse look.
+- With the radio keys `Shift` is precision, not full throttle, and `X` is not precision (the other schemes keep `X` as precision).
+- Disarmed: the motor targets are zero, the sticks do nothing, the OSD label says `DISARMED [SPACE]`.
+- Acro on the ground: the throttle is idle until `W` is pressed (the middle of the spring would otherwise be the hover thrust).
+- `E` (drop / detonate) is not part of this simulator, on purpose.
+- Tests: `tests/radioControls.test.ts`.
+
+## Key feel: current style and reference style (Phase 9)
+
+`AcroPilot.feel` (`src/control/acro.ts`) says how the keys move the virtual sticks. `[T]` switches it (radio keys, acro and horizon).
+
+| | current (default) | reference |
+|---|---|---|
+| stick out rate | 2.5 /s | 3.5 /s |
+| stick return rate | 6 /s | 6 /s |
+| arrows (roll, pitch) reach at most | 1.0 | 0.4 (freestyle rates: about 112 deg/s roll) |
+| [A]/[D] yaw reaches at most | 1.0 | 0.3 (freestyle rates: about 53 deg/s yaw) |
+
+- `current` is the style we flew until now. It is saved in `Estilo-de-voo-atual-2026-12-21.zip`.
+- `reference` comes from the measurements of the reference game video (see `ANALISE-VIDEO-17-03.md`).
+- Angle mode does not use this: it keeps `pilot.ts` (MAX_TILT 30 degrees).
+- The throttle keys ([W]/[S]) use the same out and return rates as [A]/[D] in both styles.
+- Test: `tests/keyFeel.test.ts`.
+- `topThrustRatio` (thrust the throttle can reach, in times the weight): `current` = the motors' own limit, reference = 1.85.
+  With W held in acro the reference style climbs to a steady 7 to 9 m/s (the game: about 8 m/s, time constant about 1 s). Letting go of [W] hovers.
+
+## Screen panel levels (council fix)
+
+- `[H]` cycles the text panel for the current view: `short` (flight mode, altitude, speed and a hint) -> `full` (the old panel with all the numbers, the help lines and the instruments) -> `off`.
+- The chase view starts in `short`, the FPV view in `off` (it has its own OSD). Each kind of view remembers its level.
+- A drone that is not armed shows one big line in the middle of the screen: `PRESS SPACE TO ARM` (`Simulation.armed`). The mouse banner waits until the drone is armed.
+- New drones start in angle mode (`QuadSimulation.acroByDefault = false`); acro is one key away (`[1]`).
+
+## Radio and game controller setup (council fix)
+
+- `src/control/controllerConfig.ts`: `ControllerConfig` = where each stick is (axis index, inverted or not, calibrated ends), whether the throttle stays where you leave it (`throttleStaysPut`) and the arm button (`arm`: a button that toggles or a switch that is on while armed). `sticksFromPad(axes, config)` gives the `AnalogSticks`. `DEFAULT_CONTROLLER` is the standard layout of the browser (the old behaviour, RB arms). The setup is saved in `localStorage` (`fpv-controller-config`); a broken one gives the default.
+- `src/control/controllerWizard.ts`: the setup screen, opened with `[Y]`. It asks to push throttle up, yaw right, pitch forward and roll right (the axis that moved the most, among the ones not taken yet, is the one), then to move all the sticks to every end for 5 s, then asks if the throttle stays put (radio) or springs back (game controller), then for the arm button or switch (a button still pressed after 1.2 s is a switch). `[Esc]` cancels, `[S]` skips the arm step. While it is open the drone gets no stick values.
+- Signs that the setup must give: throttle up = +, yaw to the right = - (yaw + turns left), pitch forward = - (pitch + is nose up), roll to the right = +.
+- `AnalogSticks.directThrottle`: a radio throttle. In acro the lever is the thrust itself (`directThrust` in `acro.ts`: 0 at the bottom, the top thrust at the top, no hover at the middle); the precision key does not scale it. A game controller keeps the hover at the middle (`acroThrust`).
+- Tests: `tests/controller.test.ts` (an AETR radio in the wrong order with the default setup, the wizard learning it, the ends, the arm kinds, the radio throttle on the ground and in the air).
+
+## Real targets for the physics (council fix, Phase 9)
+- **Air drag of the racing quad:** `airDrag` is linear 0.05 and quadratic 0.01 (it was 0.6 and 0.02: a free fall stopped at 8 m/s). Now a free fall reaches about 22 m/s (80 km/h) and the top speed in level flight about 37 m/s (135 km/h).
+- **Thrust falls with the air speed along the axis** (`src/physics/propellerInflow.ts`): one propeller pushes `k·w²·gain`, with `gain = clamp(1 − axial / pitchSpeed, 0, 1.25)` and `pitchSpeed = pitch·|w| / 2π` (pitch 0.11 m). It is only on when `QuadParams.propellerPitch` is set (quads from a drone file always set it; the physics tests that give their own params keep the old model).
+- **The controller knows it:** in angle mode the height hold asks for the thrust that is lost (closed form `w = (c + sqrt(c² + T/k)) / 2`, `c = axial·2π / pitch`), and in both modes `equalizeInflow` keeps the four motors in the proportions that the mixer wanted (without it a quad that climbs fast tilts by itself, because the motors do not lose the same). In acro the collective is not corrected: the lever is a motor speed, so the climb plateaus.
+- **Key feel, reference style:** `topThrustRatio` 1.85 gives the climb of the video with [W] held: 4.7 m/s after 1 s, 7.2 after 2 s and a plateau of about 8.4 m/s.
+- **Mouse look:** with no button the drone brakes and holds its place (position hold); the tilt shrinks near 22 m/s (30 m/s with [Shift]) so the height can be held.
+- **Tests with the old heavy drag were changed, not hidden:** a climb with the thrust lever and letting go keeps the climb speed (as a real quad does), so the tests that need a hover use `QuadSimulation.startHovering(height)` (the motors already turn at the hover speed).
+- **`tests/realTargets.test.ts`** holds the goals from real quads and from the reference video: free fall 20–26 m/s, thrust loss of at least 30% at 30 m/s, top speed 28–45 m/s, hover at a third of the motor speed, [W] plateau 7–9 m/s, 360° flip in under 1 s, a long dive of 15 m/s or more. A change that breaks one of them needs a reason in this file.

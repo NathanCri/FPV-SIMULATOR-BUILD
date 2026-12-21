@@ -3,6 +3,8 @@ import { Vector3 } from 'three';
 import type { QuadState } from '../physics/quadcopter';
 import { EFFECT_SCALE } from './cameraDynamics';
 import type { CameraEffects } from './cameraDynamics';
+import { visionCode } from './vision';
+import type { VisionMode } from './vision';
 
 // The look of a real FPV camera: a wide lens that bends the edges (barrel distortion), a
 // slow shutter that smears fast movement (motion blur), dark corners, colors that split
@@ -18,6 +20,7 @@ export interface FpvLook {
   softness: number; // 0..~0.006, how out of focus the edges of the lens are (the center stays sharp)
   glitch: number; // 0..1
   black: number; // 0..1
+  vision: number; // 0 day, 1 night vision, 2 thermal (see vision.ts)
 }
 
 export const NO_LOOK: FpvLook = {
@@ -30,6 +33,7 @@ export const NO_LOOK: FpvLook = {
   softness: 0,
   glitch: 0,
   black: 0,
+  vision: 0,
 };
 
 export const SHUTTER = 0.012; // s: the exposure time that makes the blur (a slow shutter)
@@ -49,9 +53,11 @@ export function fpvLook(
   level: CameraEffects,
   glitch = 0,
   black = 0,
+  vision: VisionMode = 'day',
 ): FpvLook {
   const scale = EFFECT_SCALE[level];
-  if (scale === 0 && glitch === 0 && black === 0) return NO_LOOK;
+  // The vision modes are made by the same shader: without the lens effects it only changes the colors
+  if (scale === 0 && glitch === 0 && black === 0) return vision === 'day' ? NO_LOOK : { ...NO_LOOK, vision: visionCode(vision) };
   const w = state.omega;
   // The turning speed in the axes of the camera: around the view direction (roll of the
   // picture), the camera's up (the picture slides sideways) and the camera's right (up/down)
@@ -75,6 +81,7 @@ export function fpvLook(
     softness: 0.0028 * Math.min(scale, 1.2),
     glitch,
     black,
+    vision: visionCode(vision),
   };
 }
 
@@ -99,10 +106,20 @@ uniform float aberration;
 uniform float softness;
 uniform float glitch;
 uniform float black;
+uniform float vision;
+uniform vec3 skyColor;
 varying vec2 vUv;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7)) + time) * 43758.5453);
+}
+
+// Heat colors, from cold to hot: black, purple, red, orange, yellow, white
+vec3 ironbow(float t) {
+  vec3 c = mix(vec3(0.0, 0.0, 0.05), vec3(0.35, 0.0, 0.55), smoothstep(0.0, 0.25, t));
+  c = mix(c, vec3(0.85, 0.1, 0.15), smoothstep(0.25, 0.5, t));
+  c = mix(c, vec3(1.0, 0.65, 0.0), smoothstep(0.5, 0.75, t));
+  return mix(c, vec3(1.0, 1.0, 0.75), smoothstep(0.75, 1.0, t));
 }
 
 vec2 rotate(vec2 p, float a) {
@@ -125,7 +142,7 @@ void main() {
   // Wide lens: the edges are squeezed toward the center. Work in a square space (x scaled by the aspect)
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.0;
   float r2 = dot(p, p);
-  p *= (1.0 + distortion * r2) * 0.72;
+  p *= (1.0 + distortion * r2) * (distortion > 0.0 ? 0.72 : 1.0); // (the 0.72 keeps the picture full after the squeeze)
   vec2 q = p / vec2(aspect, 1.0) * 0.5;
 
   // Slow shutter: average several samples along the movement of the picture
@@ -147,6 +164,22 @@ void main() {
     sum += c;
   }
   vec3 color = sum / float(TAPS);
+
+  float luma = dot(color, vec3(0.3, 0.59, 0.11));
+  if (vision > 0.5 && vision < 1.5) {
+    // Night vision: the dim light is brought up (a soft curve), shown in green, with the grain of a camera at high gain
+    float grain = hash(vUv * vec2(960.0, 540.0) + time * 37.0) - 0.5;
+    float g = clamp(1.0 - exp(-luma * 14.0) + grain * 0.22, 0.0, 1.0);
+    color = vec3(0.16, 1.0, 0.32) * g;
+  } else if (vision >= 1.5) {
+    // Thermal: no light needed. Things that are warm are bright. The sky (and what the fog has taken into the distance)
+    // is the color of the sky and is cold; the sunlit and the warm colors are hot; plants are cooler
+    float skyness = 1.0 - smoothstep(0.0, 0.3, distance(color, skyColor));
+    float heat = clamp(0.28 + 0.8 * luma + 1.0 * (color.r - color.b) - 0.35 * max(color.g - color.r, 0.0), 0.0, 1.0);
+    heat *= 1.0 - skyness;
+    heat = clamp(heat + (hash(vUv * vec2(640.0, 360.0) + time * 20.0) - 0.5) * 0.04, 0.0, 1.0);
+    color = ironbow(heat);
+  }
 
   // Dark corners
   float edge = length((vUv - 0.5) * vec2(aspect * 0.55, 1.0));
@@ -197,6 +230,8 @@ export class FpvPostProcess {
         softness: { value: 0 },
         glitch: { value: 0 },
         black: { value: 0 },
+        vision: { value: 0 },
+        skyColor: { value: new THREE.Color(0x9cc3e6) },
       },
       depthTest: false,
       depthWrite: false,
@@ -224,6 +259,9 @@ export class FpvPostProcess {
     u.softness!.value = look.softness;
     u.glitch!.value = look.glitch;
     u.black!.value = look.black;
+    u.vision!.value = look.vision;
+    const background = scene.background;
+    if (background instanceof THREE.Color) (u.skyColor!.value as THREE.Color).copy(background);
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(scene, camera);
     this.renderer.setRenderTarget(null);

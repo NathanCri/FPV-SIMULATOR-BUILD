@@ -78,13 +78,15 @@ describe('the standard drone files', () => {
 });
 
 describe('same numbers as the code that was used before the files', () => {
-  it('quad: coefficients and drag are the ones of the old racing quad', () => {
+  it('quad: the coefficients are the ones of the old racing quad; the air drag is lower now (real targets)', () => {
     const params = quadParamsFromDrone(loadRacingQuad());
     const old = withAirDrag(createRacingQuad());
     expect(params.thrustCoeff).toBe(old.thrustCoeff);
     expect(params.torqueCoeff).toBe(old.torqueCoeff);
-    expect(params.linearDrag).toBe(old.linearDrag);
-    expect(params.quadraticDrag).toBe(old.quadraticDrag);
+    // the old drag (0.6 and 0.02) held a free fall at 8 m/s; a 5 inch quad falls at about 22 m/s (see realTargets.test.ts)
+    expect(params.linearDrag).toBe(0.05);
+    expect(params.quadraticDrag).toBe(0.01);
+    expect(old.linearDrag).toBe(0.6);
     expect(params.mass).toBeCloseTo(0.6, 6);
     expect(params.armLength).toBeCloseTo(0.125, 3);
   });

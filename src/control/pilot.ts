@@ -5,7 +5,7 @@ export const MAX_TILT = (30 * Math.PI) / 180; // rad, full stick in angle mode
 export const MAX_YAW_RATE = 2; // rad/s (about 115 °/s), full yaw stick
 const STICK_RATE = 4; // 1/s: how fast a key moves the virtual stick
 const THROTTLE_RANGE = 0.5; // full throttle stick = 50 % more thrust than hover
-const MIN_TILT_COS = 0.5; // tilt compensation never asks for more than 2x thrust
+export const MIN_TILT_COS = 0.5; // tilt compensation never asks for more than 2x thrust
 
 // Virtual sticks, each one between -1 and 1.
 export interface Sticks {
@@ -19,6 +19,8 @@ export interface Sticks {
 // (in angle mode that is a 15° tilt, in acro the stick is half way, a lot less than half the rate).
 export const PRECISION_KEY = 'KeyX';
 export const PRECISION_SCALE = 0.5;
+// With the radio keys [X] cuts the throttle, so the precision key is [Shift] (hold)
+export const RADIO_PRECISION_KEYS = ['ShiftLeft', 'ShiftRight'] as const;
 
 export function scaleSticks(sticks: Sticks, factor: number): Sticks {
   return {
@@ -40,6 +42,20 @@ export function sticksFromKeys(pressed: ReadonlySet<string>): Sticks {
     roll: axis('ArrowRight', 'ArrowLeft'),
     pitch: axis('ArrowDown', 'ArrowUp'),
     yaw: axis('KeyA', 'KeyD'),
+  };
+}
+
+// The keys of a first person game (the pattern of the reference videos): [W] forward, [S] backward, [A] left, [D] right
+// (they slide sideways, they do not turn), [Space] up, [Ctrl] down ([Z] too: [Ctrl]+[W] closes the tab in some browsers).
+// The arrows turn the drone / the camera (see FlightController), so there is no yaw on these keys.
+export const DOWN_KEYS = ['ControlLeft', 'ControlRight', 'KeyZ'] as const;
+export function sticksFromGameKeys(pressed: ReadonlySet<string>): Sticks {
+  const axis = (plus: boolean, minus: boolean) => (plus ? 1 : 0) - (minus ? 1 : 0);
+  return {
+    throttle: axis(pressed.has('Space'), DOWN_KEYS.some((key) => pressed.has(key))),
+    roll: axis(pressed.has('KeyD'), pressed.has('KeyA')),
+    pitch: axis(pressed.has('KeyS'), pressed.has('KeyW')), // + nose up, so forward is the minus
+    yaw: axis(pressed.has('ArrowLeft'), pressed.has('ArrowRight')), // + turns left
   };
 }
 
