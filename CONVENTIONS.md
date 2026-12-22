@@ -89,7 +89,7 @@
 - Keys: W/S climb/descend, A/D turn left/right, Up/Down arrows fly forward/backward (nose down/up), Left/Right arrows bank, R reset, Space pause.
 - Keys move virtual sticks smoothly (4 per second). The sticks are in [-1, 1]; roll and pitch sticks command up to 30° of tilt, the yaw stick turns the target heading at up to 2 rad/s.
 - Yaw is positive counter-clockwise seen from above (rotation around +y).
--The base createRacingQuad() has no drag (so the physics tests stay exact). The simulation reads the drag from airDrag in src/drones/racing-quad.json (see "Real targets").
+- The base createRacingQuad() has no drag (so the physics tests stay exact). The simulation reads the drag from airDrag in src/drones/racing-quad.json (see "Real targets").
 - Air drag: F = −(c1 + c2·|v|)·v. The base racing quad has no drag (so the physics tests stay exact). withAirDrag() (c1 = 0.6 N·s/m, c2 = 0.02 N·s²/m²) is only used by the tests, not by the drone you fly: that one reads airDrag from its JSON file.
 - Ground: the body center rests at 0.03 m. The quad cannot go below it, vertical speed is zeroed and horizontal speed dies out with a 0.15 s time constant.
 - Units for display only: 1 kg = 2.20462 lb, 1 m = 3.28084 ft, 1 m/s = 3.6 km/h = 2.23694 mph.
